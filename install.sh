@@ -5,6 +5,7 @@
 #   curl -fsSL https://github.com/ebozorov/mailbox/raw/main/install.sh | sh -s -- v0.1.0
 #
 # Versiya berilmasa: oxirgi barqaror release, u bo'lmasa oxirgi pre-release.
+# O'rnatilgani eng yangisi bo'lsa to'xtaydi; versiya aniq berilsa, uni qayta (yoki eskisini) o'rnatadi.
 # -y  so'ramasdan o'rnatadi (shell sozlamalariga, ya'ni PATH'ga tegmaydi)
 set -eu
 
@@ -20,6 +21,11 @@ short() { case "$1" in "$HOME"/*) echo "~${1#"$HOME"}" ;; *) echo "$1" ;; esac; 
 # `curl | sh` da stdin band, shuning uchun terminal bilan to'g'ridan-to'g'ri ishlaymiz
 has_tty() { (: </dev/tty) 2>/dev/null; }
 ask() { printf '%s ' "$1" >/dev/tty; answer=""; read -r answer </dev/tty || true; }
+
+# $1 versiya $2 dan yangimi (pre-release o'z barqaror versiyasidan eski: 0.1.0-beta.1 < 0.1.0)
+newer() {
+  [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sed 's/-/~/' | sort -V | tail -n 1 | sed 's/~/-/')" = "$1" ]
+}
 
 # Foydalanuvchi shell'i o'qiydigan, tizimda bor sozlama faylini tanlaydi
 shell_config() {
@@ -104,10 +110,30 @@ main() {
   data="${XDG_DATA_HOME:-$HOME/.local/share}"
   desktop="$data/applications/mailbox.desktop"
   icon="$data/icons/hicolor/scalable/apps/mailbox.svg"
-  note=""
-  [ -e "$target" ] && note=" (replaces the existing file)"
+  note="" installed="" change=""
+  if [ -e "$target" ]; then
+    note=" (replaces the existing file)"
+    # Versiyani menyu yozuvida saqlaymiz; eski skript o'rnatganida u bo'lmaydi
+    [ -f "$desktop" ] && installed=$(sed -n 's/^X-Mailbox-Version=//p' "$desktop" | head -n 1)
+  fi
+  if [ -n "$installed" ]; then
+    if [ -z "$version" ] && ! newer "$tag" "$installed"; then
+      if [ "$tag" = "$installed" ]; then
+        echo "Mailbox $installed is already up to date."
+      else
+        echo "Mailbox $installed is installed, newer than the latest release $tag."
+      fi
+      echo "To install $tag anyway, add its version to the command: sh -s -- $tag"
+      offer_path
+      return
+    fi
+    if [ "$tag" = "$installed" ]; then change="reinstall $tag"
+    elif newer "$tag" "$installed"; then change="update $installed -> $tag"
+    else change="DOWNGRADE $installed -> $tag"; fi
+  fi
 
   echo "Mailbox"
+  if [ -n "$change" ]; then echo "  Action:        $change"; fi
   echo "  Release:       $tag, $type"
   echo "  Published:     $(field published_at | cut -c 1-10)"
   echo "  Architecture:  $arch"
@@ -158,6 +184,7 @@ Icon=$icon
 Terminal=false
 Categories=Network;Email;
 StartupWMClass=mailbox
+X-Mailbox-Version=$tag
 EOF
   if command -v update-desktop-database >/dev/null; then
     update-desktop-database "$(dirname "$desktop")" >/dev/null 2>&1 || true

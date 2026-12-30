@@ -63,7 +63,7 @@ Keyring or KWallet must be running.
 
 Settings are stored in `~/.config/mailbox/`.
 
-**Update:** run the install command again.
+**Update:** run the install command again. It stops if you already have the newest version.
 
 **Remove:**
 
