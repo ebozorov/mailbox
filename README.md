@@ -16,13 +16,51 @@ This is a hobby project, made for our own use and shared with everyone.
 
 Not there yet: sending or downloading attachments, adding Cc/Bcc, forwarding, search,
 messages older than the latest 50 in a folder, multiple accounts, and Outlook/Hotmail
-sign-in (it needs OAuth). Gmail, Yahoo and iCloud need an app password.
+sign-in (it needs OAuth).
 
-## Install
+## Install and run
 
-Packages for Linux **amd64** and **arm64** (`.deb` and `.AppImage`) are published on the
-[Releases](https://github.com/ebozorov/mailbox/releases) page. A running keyring service
-such as GNOME Keyring or KWallet is required.
+**1. Check your architecture**
+
+```sh
+uname -m    # x86_64 → amd64, aarch64 → arm64
+```
+
+**2. Download**
+
+Open [Releases](https://github.com/ebozorov/mailbox/releases), pick the newest version and
+download the file for your architecture:
+
+- Debian, Ubuntu, Mint: `mail_<version>_linux-<arch>.deb`
+- Other distributions: `mail_<version>_linux-<arch>.AppImage`
+
+**3. Install and run**
+
+With the `.deb`:
+
+```sh
+cd ~/Downloads
+sudo apt install ./mail_*_linux-*.deb
+mail-client    # or open "Mail" from the applications menu
+```
+
+With the `.AppImage` (nothing to install):
+
+```sh
+cd ~/Downloads
+chmod +x mail_*_linux-*.AppImage
+./mail_*_linux-*.AppImage
+```
+
+If the AppImage complains about FUSE, add `--appimage-extract-and-run` to the last command.
+
+**4. Add your account**
+
+Enter your email and password and press **Connect**. Gmail, Yahoo and iCloud need an app
+password instead of your normal one. The password is saved in the system keyring, so GNOME
+Keyring or KWallet must be running.
+
+To remove the `.deb` version: `sudo apt remove mail`
 
 ## Build from source
 
