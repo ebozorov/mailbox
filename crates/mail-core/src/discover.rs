@@ -58,7 +58,7 @@ pub async fn discover(email: &str) -> Result<Discovery> {
 
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(6))
-        .user_agent("mail-client/0.1")
+        .user_agent("mailbox/0.1")
         .build()
         .map_err(|e| Error::Other(e.to_string()))?;
 

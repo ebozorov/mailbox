@@ -56,7 +56,7 @@ pub struct Service {
 }
 
 impl Service {
-    /// `dir` — sozlamalar papkasi (masalan ~/.config/dev.laboratory.mailclient)
+    /// `dir` — sozlamalar papkasi (masalan ~/.config/mailbox)
     pub fn new(dir: impl Into<PathBuf>, secrets: Arc<dyn SecretStore>) -> Self {
         Service { dir: dir.into(), secrets, active: RwLock::new(None) }
     }

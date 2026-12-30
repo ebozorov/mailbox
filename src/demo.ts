@@ -2,7 +2,7 @@
 import type { Backend } from "./api";
 import type { Account, Folder, FullMessage, Outgoing } from "./types";
 
-const KEY = "mail-client:demo:2";
+const KEY = "mailbox:demo:2";
 const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
 const me = { name: "Demo User", email: "demo@example.com" };
 

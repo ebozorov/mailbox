@@ -1,4 +1,4 @@
-# Mail client — asosiy buyruqlar
+# Mailbox — asosiy buyruqlar
 #   make run      — ilovani ochadi (desktop kutubxonalari bo'lsa oynada, bo'lmasa brauzerda)
 #   make web      — faqat brauzerda (http://localhost:1420)
 #   make desktop  — Tauri desktop oynada

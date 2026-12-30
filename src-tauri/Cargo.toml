@@ -1,11 +1,11 @@
 [package]
-name = "mail-client"
+name = "mailbox"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
 
 [lib]
-name = "mail_client_lib"
+name = "mailbox_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

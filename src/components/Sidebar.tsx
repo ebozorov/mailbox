@@ -15,7 +15,7 @@ export default function Sidebar({ active, unread, email, demo, onSelect, onCompo
     <aside className="sidebar">
       <div className="brand">
         <img src="/icon.svg" alt="" />
-        <span>Mail</span>
+        <span>Mailbox</span>
         {demo && <span className="tag">demo</span>}
       </div>
 

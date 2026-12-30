@@ -65,6 +65,6 @@ jobs:
           TAG: ${{ github.ref_name }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: |
-          flags=(--repo "$GITHUB_REPOSITORY" --title "Mail $TAG" --generate-notes --verify-tag)
+          flags=(--repo "$GITHUB_REPOSITORY" --title "Mailbox $TAG" --generate-notes --verify-tag)
           [[ "$PRERELEASE" == "true" ]] && flags+=(--prerelease)
           gh release create "$TAG" dist/* "${flags[@]}"

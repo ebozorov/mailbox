@@ -95,7 +95,7 @@ async fn system_keyring_roundtrip() {
     }
     // Ilovadagi kabi: keyring chaqiruvlari spawn_blocking ichida (zbus o'z runtime'ini ishlatadi)
     tokio::task::spawn_blocking(|| {
-        let k = Keyring::new("dev.laboratory.mailclient.test");
+        let k = Keyring::new("mailbox.test");
         let user = "roundtrip@example.org";
         k.set(user, "p@ss w0rd ✓").unwrap();
         assert_eq!(k.get(user).unwrap().as_deref(), Some("p@ss w0rd ✓"));

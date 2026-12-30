@@ -104,7 +104,7 @@ export default function AccountSetup({ onDone }: Props) {
       <aside className="sidebar">
         <div className="brand">
           <img src="/icon.svg" alt="" />
-          <span>Mail</span>
+          <span>Mailbox</span>
         </div>
         <p className="sidebar__note">
           Your password is stored in the system keyring and only sent to your mail server.
