@@ -1,0 +1,22 @@
+# Teglar faqat main'dagi keshni o'qiy oladi. Bog'liqliklar o'zgarganda paketlarni main'da ham
+# yig'amiz: keyingi release tezlashadi va paketlash buzilgani teg qo'yishdan oldin bilinadi.
+name: Warm release cache
+
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.lock, package-lock.json, .github/workflows/build.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warm-cache
+  cancel-in-progress: true
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      version: "0.0.0"

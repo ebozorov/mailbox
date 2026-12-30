@@ -48,6 +48,9 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+        with:
+          # Teg keshini boshqa teglar o'qiy olmaydi — faqat branch'larda saqlaymiz
+          save-if: ${{ !startsWith(github.ref, 'refs/tags/') }}
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
@@ -83,6 +86,8 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ !startsWith(github.ref, 'refs/tags/') }}
       - run: npm ci
       - run: npx vite build
       - name: Clippy
