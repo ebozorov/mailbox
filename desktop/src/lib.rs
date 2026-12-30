@@ -9,6 +9,7 @@ use mail_core::error::ErrorPayload;
 use mail_core::message::{FullMessage, Summary};
 use mail_core::secrets::Keyring;
 use mail_core::smtp::Outgoing;
+use mail_core::store::Hit;
 use mail_core::{Account, Folder};
 use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
 use tauri::{AppHandle, Manager, State, Url, WebviewWindow, Wry};
@@ -44,6 +45,16 @@ async fn remove_account(svc: State<'_, Service>) -> Res<()> {
 #[tauri::command]
 async fn list_messages(svc: State<'_, Service>, folder: Folder) -> Res<Vec<Summary>> {
     svc.list(folder).await.map_err(err)
+}
+
+#[tauri::command]
+async fn sync_messages(svc: State<'_, Service>) -> Res<()> {
+    svc.sync().await.map_err(err)
+}
+
+#[tauri::command]
+async fn search_messages(svc: State<'_, Service>, query: String) -> Res<Vec<Hit>> {
+    Ok(svc.search(&query).await)
 }
 
 #[tauri::command]
@@ -168,6 +179,8 @@ pub fn run() {
             add_account,
             remove_account,
             list_messages,
+            sync_messages,
+            search_messages,
             get_message,
             set_seen,
             move_message,

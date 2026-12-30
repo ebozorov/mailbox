@@ -56,6 +56,17 @@ pub enum Folder {
 }
 
 impl Folder {
+    /// Lokal nusxadagi papka nomi
+    pub fn key(self) -> &'static str {
+        match self {
+            Folder::Inbox => "inbox",
+            Folder::Drafts => "drafts",
+            Folder::Sent => "sent",
+            Folder::Archive => "archive",
+            Folder::Trash => "trash",
+        }
+    }
+
     /// Papka serverda bo'lmasa, shu nom bilan yaratiladi
     pub fn default_name(self) -> &'static str {
         match self {

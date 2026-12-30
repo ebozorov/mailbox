@@ -9,6 +9,7 @@ pub mod imap;
 pub mod message;
 pub mod secrets;
 pub mod smtp;
+pub mod store;
 mod tls;
 
 pub use config::{Account, Folder, Security, Server};

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 
@@ -14,10 +15,20 @@ use crate::imap::ImapClient;
 use crate::message::{self, AttachmentData, FullMessage, Summary};
 use crate::secrets::SecretStore;
 use crate::smtp::{self, AttachmentSource, Outgoing, MAX_ATTACHMENTS};
+use crate::store::{Hit, Store, FOLDERS, KEY_LEN};
 use crate::{Error, Result};
 
 const ACCOUNT_FILE: &str = "account.json";
 pub const PAGE_SIZE: u32 = 50;
+/// Ulanish bitta: kichik bo'laklar orasida foydalanuvchi amallari kutib qolmaydi
+const SYNC_BATCH: usize = 5;
+/// Eski xatlar serverda borligi shunchadan tekshiriladi
+const VERIFY_BATCH: usize = 200;
+
+/// Lokal nusxa kalitining keyring'dagi nomi (parol email nomi bilan turadi)
+fn key_name(email: &str) -> String {
+    format!("{email}#mail-key")
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,12 +75,25 @@ pub struct Service {
     secrets: Arc<dyn SecretStore>,
     active: RwLock<Option<Arc<Active>>>,
     files: Mutex<HashMap<u64, PathBuf>>,
+    store: Store,
+    syncing: tokio::sync::Mutex<()>,
+    unlocking: tokio::sync::Mutex<()>,
 }
 
 impl Service {
     /// `dir` — sozlamalar papkasi (masalan ~/.config/mailbox)
     pub fn new(dir: impl Into<PathBuf>, secrets: Arc<dyn SecretStore>) -> Self {
-        Service { dir: dir.into(), secrets, active: RwLock::new(None), files: Mutex::default() }
+        let dir = dir.into();
+        let store = Store::new(&dir);
+        Service {
+            dir,
+            secrets,
+            active: RwLock::new(None),
+            files: Mutex::default(),
+            store,
+            syncing: Default::default(),
+            unlocking: Default::default(),
+        }
     }
 
     fn account_path(&self) -> PathBuf {
@@ -170,6 +194,7 @@ impl Service {
         if let Some(old) = old {
             old.client.logout().await;
         }
+        self.store.clear().await?;
         Ok(account)
     }
 
@@ -179,33 +204,111 @@ impl Service {
         }
         if let Some(acct) = self.load_account().await? {
             let email = acct.email;
-            self.secret(move |s| s.delete(&email)).await?;
+            self.secret(move |s| {
+                s.delete(&key_name(&email))?;
+                s.delete(&email)
+            })
+            .await?;
         }
         match tokio::fs::remove_file(self.account_path()).await {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(Error::Other(e.to_string())),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Error::Other(e.to_string())),
+            _ => {}
         }
+        self.store.clear().await
     }
 
     pub async fn list(&self, folder: Folder) -> Result<Vec<Summary>> {
-        self.active().await?.client.list(folder, PAGE_SIZE).await
+        let epoch = self.store.epoch().await;
+        let list = self.active().await?.client.list(folder, PAGE_SIZE).await?;
+        self.store.set_list(epoch, folder, &list);
+        Ok(list)
+    }
+
+    /// Lokal nusxani ochadi. Kalit keyring'da bo'lmasa yangisi yaratiladi; keyring'ning
+    /// o'zi ishlamasa xato qaytadi — mavjud kalit ustiga yozib yubormaslik uchun.
+    async fn unlock(&self) -> Result<()> {
+        let _guard = self.unlocking.lock().await;
+        if self.store.unlocked() {
+            return Ok(());
+        }
+        let epoch = self.store.epoch().await;
+        let Some(account) = self.load_account().await? else { return Ok(()) };
+        let name = key_name(&account.email);
+        let key = self
+            .secret(move |s| {
+                if let Some(k) = s.get(&name)?.and_then(|k| STANDARD.decode(k).ok()?.try_into().ok()) {
+                    return Ok(k);
+                }
+                let mut k = [0u8; KEY_LEN];
+                aws_lc_rs::rand::fill(&mut k).map_err(|_| Error::Other("Can't create an encryption key".into()))?;
+                s.set(&name, &STANDARD.encode(k))?;
+                Ok(k)
+            })
+            .await?;
+        self.store.unlock(epoch, &key).await
+    }
+
+    /// Lokal nusxani to'ldiradi: ro'yxatlarni server bilan solishtiradi, yetishmagan matnlarni yuklaydi
+    pub async fn sync(&self) -> Result<()> {
+        let Ok(_guard) = self.syncing.try_lock() else { return Ok(()) };
+        let epoch = self.store.epoch().await;
+        let client = self.active().await?.client.clone();
+        self.unlock().await?;
+        for folder in FOLDERS {
+            if self.store.stale(folder) {
+                let list = self.list(folder).await?;
+                for uids in self.store.older(folder, &list).chunks(VERIFY_BATCH) {
+                    let found = client.summaries(folder, uids).await?;
+                    self.store.verify(epoch, folder, uids, &found);
+                }
+                self.store.mark_verified(epoch, folder);
+            }
+            for uids in self.store.missing(folder).chunks(SYNC_BATCH) {
+                for (uid, raw) in client.heads(folder, uids).await? {
+                    let (copies, text) = message::searchable(&raw);
+                    self.store.set_text(epoch, folder, uid, copies, &text).await?;
+                }
+            }
+            self.store.save(epoch).await?;
+        }
+        Ok(())
+    }
+
+    /// Barcha papkalardan qidiradi; serverga murojaat qilmaydi
+    pub async fn search(&self, query: &str) -> Vec<Hit> {
+        // Keyring yopiq bo'lsa ham sarlavhalar bo'yicha qidiruv ishlaydi
+        if let Err(e) = self.unlock().await {
+            eprintln!("saved mail stays locked: {e}");
+        }
+        self.store.search(query).await
     }
 
     pub async fn get(&self, folder: Folder, uid: u32) -> Result<FullMessage> {
-        self.active().await?.client.get(folder, uid).await
+        let mail = self.active().await?.client.get(folder, uid).await?;
+        self.store.set_seen(folder, uid, true);
+        Ok(mail)
     }
 
     pub async fn set_seen(&self, folder: Folder, uid: u32, seen: bool) -> Result<()> {
-        self.active().await?.client.set_seen(folder, uid, seen).await
+        self.active().await?.client.set_seen(folder, uid, seen).await?;
+        self.store.set_seen(folder, uid, seen);
+        Ok(())
     }
 
     pub async fn move_to(&self, folder: Folder, uid: u32, target: Folder) -> Result<()> {
-        self.active().await?.client.move_to(folder, uid, target).await
+        self.active().await?.client.move_to(folder, uid, target).await?;
+        if folder != target {
+            self.store.remove(folder, uid);
+            self.store.mark_stale(target);
+        }
+        Ok(())
     }
 
     pub async fn delete(&self, folder: Folder, uid: u32) -> Result<()> {
-        self.active().await?.client.delete(folder, uid).await
+        self.active().await?.client.delete(folder, uid).await?;
+        self.store.remove(folder, uid);
+        self.store.mark_stale(Folder::Trash);
+        Ok(())
     }
 
     pub async fn attachment(&self, folder: Folder, uid: u32, index: usize) -> Result<AttachmentData> {

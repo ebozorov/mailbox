@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./lib/api";
+import { formatDate } from "./lib/format";
 import AccountSetup from "./components/AccountSetup";
 import Compose from "./components/Compose";
 import Icon from "./components/Icon";
 import MailList from "./components/MailList";
 import MailView from "./components/MailView";
 import PanelHeader from "./components/PanelHeader";
+import { SearchBox, SearchResults } from "./components/Search";
 import Sidebar from "./components/Sidebar";
 import {
-  FOLDERS, addrFull, filesOf, type Account, type Addr, type ComposeInit, type Folder, type FullMessage, type Summary, type View,
+  FOLDERS, addrFull, filesOf, peopleTip, type Account, type Addr, type ComposeInit, type Folder, type FullMessage, type Hit, type Summary, type View,
 } from "./lib/types";
 import { usePref } from "./lib/usePref";
 
@@ -59,6 +61,12 @@ export default function App() {
   // split — ro'yxat va xat yonma-yon, full — xat butun panelda ochiladi
   const [layout, setLayout] = usePref("layout", ["split", "full"], "split");
   const reqId = useRef(0);
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<Hit[] | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  // Lokal nusxa har yangilanganda oshadi — ochiq qidiruv qayta bajariladi
+  const [synced, setSynced] = useState(0);
+  const sync = useRef({ running: false, again: false });
 
   const sidebarOpen = sidebar === "open";
   const split = layout === "split";
@@ -68,6 +76,22 @@ export default function App() {
     api.getAccount().then(setAccount).catch(() => setAccount(null));
   }, []);
 
+  const syncLocal = useCallback(async () => {
+    const s = sync.current;
+    s.again = true;
+    if (s.running) return;
+    s.running = true;
+    setSyncing(true);
+    while (s.again) {
+      s.again = false;
+      // Ulanish xatosini ro'yxatning o'zi ko'rsatadi; qidiruv bor nusxada ishlayveradi
+      await api.sync().catch(() => {});
+      setSynced((n) => n + 1);
+    }
+    s.running = false;
+    setSyncing(false);
+  }, []);
+
   const refresh = useCallback(async (f: Folder) => {
     const id = ++reqId.current;
     setLoading(true);
@@ -75,12 +99,31 @@ export default function App() {
       const items = await api.list(f);
       setLists((l) => ({ ...l, [f]: items }));
       if (id === reqId.current) setError(null);
+      syncLocal();
     } catch (e) {
       if (id === reqId.current) setError(String((e as Error)?.message ?? e));
     } finally {
       if (id === reqId.current) setLoading(false);
     }
-  }, []);
+  }, [syncLocal]);
+
+  const term = query.trim();
+  useEffect(() => {
+    if (!term) {
+      setHits(null);
+      return;
+    }
+    let live = true;
+    const t = setTimeout(() => {
+      api.search(term)
+        .then((h) => live && setHits(h))
+        .catch((e) => live && setError(String(e?.message ?? e)));
+    }, 150);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [term, synced]);
 
   // Papka almashganda yuklash
   useEffect(() => {
@@ -103,17 +146,14 @@ export default function App() {
     if (account && folder !== "inbox" && !lists.inbox) refresh("inbox");
   }, [account, folder, lists.inbox, refresh]);
 
-  const patchItem = (f: Folder, uid: number, change: Partial<Summary> | null) =>
-    setLists((l) => ({
-      ...l,
-      [f]: change === null
-        ? l[f]?.filter((m) => m.uid !== uid)
-        : l[f]?.map((m) => (m.uid === uid ? { ...m, ...change } : m)),
-    }));
-
-  const onLoaded = useCallback((m: FullMessage) => {
-    setLists((l) => ({ ...l, [m.folder]: l[m.folder]?.map((x) => (x.uid === m.uid ? { ...x, seen: true } : x)) }));
+  const patchItem = useCallback((f: Folder, uid: number, change: Partial<Summary> | null) => {
+    const patch = <T extends Summary>(items: T[]): T[] =>
+      items.flatMap((m) => (m.uid !== uid || m.folder !== f ? [m] : change ? [{ ...m, ...change }] : []));
+    setLists((l) => ({ ...l, [f]: l[f] && patch(l[f]) }));
+    setHits((h) => h && patch(h));
   }, []);
+
+  const onLoaded = useCallback((m: FullMessage) => patchItem(m.folder, m.uid, { seen: true }), [patchItem]);
 
   if (account === undefined) {
     return (
@@ -126,6 +166,7 @@ export default function App() {
 
   const openFolder = (f: Folder) => {
     setFolder(f);
+    setQuery("");
     setView({ kind: "list" });
   };
 
@@ -175,57 +216,58 @@ export default function App() {
     setLists({});
     setView({ kind: "list" });
     setFolder("inbox");
+    setQuery("");
     setAccount(null);
   };
 
   const unread = lists.inbox?.filter((m) => !m.seen).length ?? 0;
   const folderLabel = FOLDERS.find((f) => f.id === folder)?.label ?? folder;
-  const current = view.kind === "read" ? lists[view.folder]?.find((m) => m.uid === view.uid) : undefined;
+  const selected = view.kind === "read" ? view : null;
+  // Qidiruvdan ochilgan xat papkasining ro'yxati hali yuklanmagan bo'lishi mumkin
+  const current = selected
+    ? [...(lists[selected.folder] ?? []), ...(hits ?? [])].find((m) => m.uid === selected.uid && m.folder === selected.folder)
+    : undefined;
+  const fullRead = view.kind === "read" && !split;
   const title =
     view.kind === "compose"
       ? view.init.draftUid != null ? "Draft" : "New message"
-      : view.kind === "read" && !split
+      : fullRead
         ? current?.subject || "(no subject)"
         : folderLabel;
-  const sidebarLabel = sidebarOpen ? "Hide sidebar" : "Show sidebar";
+  const sidebarLabel = sidebarOpen ? "Collapse sidebar" : "Expand sidebar";
   const layoutLabel = split ? "Open messages in full view" : "Show list and message side by side";
 
   return (
-    <div className={"app" + (sidebarOpen ? "" : " app--no-sidebar")}>
-      {sidebarOpen && (
-        <Sidebar
-          active={view.kind === "compose" ? null : folder}
-          unread={unread}
-          email={account.email}
-          demo={api.demo}
-          onSelect={openFolder}
-          onCompose={composeNew}
-          onSignOut={signOut}
-        />
-      )}
+    <div className={"app" + (sidebarOpen ? "" : " app--rail")}>
+      <Sidebar
+        collapsed={!sidebarOpen}
+        active={view.kind === "compose" ? null : folder}
+        unread={unread}
+        email={account.email}
+        demo={api.demo}
+        onSelect={openFolder}
+        onSignOut={signOut}
+      />
 
       <main className="panel">
         <PanelHeader
           title={title}
+          titleTip={fullRead && current ? peopleTip(current) : undefined}
           left={
-            <>
-              <button
-                className="icon-btn"
-                onClick={() => setSidebar(sidebarOpen ? "closed" : "open")}
-                aria-expanded={sidebarOpen}
-                aria-label={sidebarLabel}
-                title={sidebarLabel}
-              >
-                <Icon name="sidebar" />
-              </button>
-              {!sidebarOpen && view.kind !== "compose" && (
-                <button className="icon-btn" onClick={composeNew} aria-label="New message" title="New message">
-                  <Icon name="compose" />
-                </button>
-              )}
-            </>
+            <button
+              className="icon-btn"
+              onClick={() => setSidebar(sidebarOpen ? "closed" : "open")}
+              aria-expanded={sidebarOpen}
+              aria-label={sidebarLabel}
+              title={sidebarLabel}
+            >
+              <Icon name="sidebar" />
+            </button>
           }
         >
+          {fullRead && current && (
+            <time className="panel__date" dateTime={current.date}>{formatDate(current.date, true)}</time>
+          )}
           {listVisible && (
             <button
               className={"icon-btn refresh" + (loading ? " is-spinning" : "")}
@@ -265,15 +307,23 @@ export default function App() {
           <div className={"panes" + (split ? " is-split" : "") + (view.kind === "read" ? " is-reading" : "")}>
             {listVisible && (
               <section className="pane pane--list" aria-label={folderLabel}>
-                {error && lists[folder]?.length ? <p className="note note--error">{error}</p> : null}
-                <MailList
-                  mails={lists[folder]}
-                  selected={view.kind === "read" ? view.uid : null}
-                  loading={loading}
-                  error={error}
-                  onOpen={openMail}
-                  onRetry={() => refresh(folder)}
-                />
+                <SearchBox value={query} onChange={setQuery} />
+                {folder === "sent" && !term && (
+                  <button className="btn btn--primary compose-btn" onClick={composeNew}>+ New</button>
+                )}
+                {error && (term || lists[folder]?.length) ? <p className="note note--error">{error}</p> : null}
+                {term ? (
+                  <SearchResults hits={hits} folder={folder} selected={selected} syncing={syncing} onOpen={openMail} />
+                ) : (
+                  <MailList
+                    mails={lists[folder]}
+                    selected={selected}
+                    loading={loading}
+                    error={error}
+                    onOpen={openMail}
+                    onRetry={() => refresh(folder)}
+                  />
+                )}
               </section>
             )}
             {(split || view.kind === "read") && (

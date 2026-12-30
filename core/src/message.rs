@@ -4,18 +4,18 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use mail_parser::decoders::{base64::base64_decode, quoted_printable::quoted_printable_decode};
 use mail_parser::{Address, Encoding, Message, MessageParser, MessagePart, MimeHeaders, PartType};
 use percent_encoding::percent_decode_str;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::Folder;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Addr {
     pub name: Option<String>,
     pub email: String,
 }
 
 /// Ro'yxatda ko'rinadigan qisqa ma'lumot (faqat sarlavhalardan)
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
     pub uid: u32,
@@ -136,6 +136,14 @@ pub fn full(raw: &[u8], uid: u32, folder: Folder, seen: bool, fallback_date: Opt
             .collect(),
         summary: summary_part,
     }
+}
+
+/// Qidiruv uchun: Cc/Bcc manzillari va xat matni. `raw` oxiri kesilgan bo'lishi mumkin.
+pub fn searchable(raw: &[u8]) -> (Vec<Addr>, String) {
+    let Some(m) = MessageParser::default().parse(raw) else { return Default::default() };
+    let mut copies = addrs(m.cc());
+    copies.extend(addrs(m.bcc()));
+    (copies, m.body_text(0).map(|t| t.replace("\r\n", "\n")).unwrap_or_default())
 }
 
 /// Bitta rasmga ko'p marta havola qilib xotirani to'ldirib bo'lmasligi uchun chegara

@@ -71,6 +71,13 @@ const fromOutgoing = (out: Outgoing, folder: Folder): FullMessage => ({
   messageId: null, attachments: (out.attachments ?? []).map((s, index) => ({ index, ...fileInfo(s) })),
 });
 
+// core/src/store.rs dagi qidiruvning soddalashtirilgan nusxasi
+const fold = (s: string) => Array.from(s, (c) => ("ʻʼ‘’`".includes(c) ? "'" : c.toLowerCase()[0])).join("");
+const snippet = (text: string, at: number) => {
+  const start = Math.max(0, at - 30);
+  return (start > 0 ? "…" : "") + text.slice(start, start + 120).trim().replace(/\s+/g, " ");
+};
+
 export const demoBackend: Backend = {
   demo: true,
   async getAccount() { return state.signedIn ? account : null; },
@@ -93,6 +100,19 @@ export const demoBackend: Backend = {
   async list(folder) {
     await wait(150);
     return state.mails.filter((m) => m.folder === folder).sort((a, b) => b.date.localeCompare(a.date));
+  },
+  async sync() { /* hammasi allaqachon lokal */ },
+  async search(query) {
+    const words = fold(query).split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    return [...state.mails].sort((a, b) => b.date.localeCompare(a.date)).flatMap((m) => {
+      const people = [m.from, ...m.to, ...m.cc, ...m.bcc].map((a) => (a ? `${a.name ?? ""}\n${a.email}` : ""));
+      const head = fold([m.subject, ...people].join("\n"));
+      const body = fold(m.text);
+      if (!words.every((w) => head.includes(w) || body.includes(w))) return [];
+      const inBody = words.find((w) => !head.includes(w));
+      return [{ ...m, snippet: inBody ? snippet(m.text, body.indexOf(inBody)) : null }];
+    });
   },
   async get(folder, uid) {
     await wait(150);

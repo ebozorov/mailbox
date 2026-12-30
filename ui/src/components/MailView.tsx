@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { formatDate, formatSize } from "../lib/format";
-import { addrFull, addrLabel, type Folder, type FullMessage } from "../lib/types";
+import { peopleTip, type Folder, type FullMessage } from "../lib/types";
 import { usePref } from "../lib/usePref";
 
 interface Props {
@@ -109,20 +109,12 @@ export default function MailView(p: Props) {
 
   return (
     <article className="mail-view">
-      {p.showSubject && <h2 className="mail-view__subject">{mail.subject || "(no subject)"}</h2>}
-      <div className="field">
-        <label>From:</label>
-        {mail.from && <span className="chip" title={mail.from.email}>{addrLabel(mail.from)}</span>}
-        <span className="field__aside">{formatDate(mail.date, true)}</span>
-      </div>
-      <div className="field">
-        <label>To:</label>
-        {mail.to.map((t) => <span key={t.email} className="chip" title={addrFull(t)}>{addrLabel(t)}</span>)}
-        {mail.cc.length > 0 && <label>Cc:</label>}
-        {mail.cc.map((t) => <span key={t.email} className="chip" title={addrFull(t)}>{addrLabel(t)}</span>)}
-        {mail.bcc.length > 0 && <label>Bcc:</label>}
-        {mail.bcc.map((t) => <span key={t.email} className="chip" title={addrFull(t)}>{addrLabel(t)}</span>)}
-      </div>
+      {p.showSubject && (
+        <header className="mail-view__head">
+          <h2 className="mail-view__subject" title={peopleTip(mail)}>{mail.subject || "(no subject)"}</h2>
+          <time className="mail-view__date" dateTime={mail.date}>{formatDate(mail.date, true)}</time>
+        </header>
+      )}
 
       {remote && !images && (
         <div className="image-bar" role="status">

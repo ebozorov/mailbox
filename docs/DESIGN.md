@@ -9,7 +9,7 @@ How Mailbox looks and behaves. The source of truth is
 
 - **Small and calm.** One window, one account, a few actions. No toolbars full of icons.
 - **Handwritten feel.** Large Caveat text on flat, muted colors, like a paper notebook.
-- **Words over icons.** Mail actions are text buttons. Icons are only for the window and the layout.
+- **Words over icons.** Mail actions are text buttons. Icons are only for folders, the window and the layout.
 - **Private by default.** Nothing remote loads until the user allows it.
 
 ## Color
@@ -69,17 +69,21 @@ The window opens at 1000×640 and cannot be smaller than 640×420.
 │ Brand    │ Header (title, view, window)  │
 │ Folders  ├───────────┬───────────────────┤
 │          │ List      │ Message           │
-│ + New    │           │                   │
+│          │           │                   │
 │ Account  │           │                   │
 └──────────┴───────────┴───────────────────┘
 ```
 
-- **Sidebar:** 230px, or 180px when the window is 720px or narrower. It can be hidden; a "New message" button
-  then appears in the header.
+- **Sidebar:** 230px, or 180px when the window is 720px or narrower. It collapses to a 64px
+  icon rail, never fully away; folder names then show as tooltips.
 - **Header:** the system title bar is off, so this bar also moves the window and holds
   minimize, maximize and close.
 - **Split view** (default): list and message side by side. The list takes 36%, between 270 and 460px.
 - **Full view:** the message replaces the list, and its subject becomes the header title.
+- **Message head:** subject on the left, date on the right. Sender and recipients are in the subject's tooltip.
+- **New message** starts from the "+ New" button at the top of Sent.
+- **Search** sits at the top of every folder's list and covers all folders. Results are grouped by folder,
+  the open one first; a line of text is shown when the match is in the message body.
 - **Compose** always takes the whole panel.
 
 Panes adapt to their own width with container queries, not to the window:
@@ -87,7 +91,7 @@ Panes adapt to their own width with container queries, not to the window:
 | Width | Change |
 | --- | --- |
 | Panes ≤ 620px | Split view shows only the list or only the message |
-| Pane ≤ 760px | Smaller fields, chips and buttons in the message |
+| Pane ≤ 760px | Smaller buttons in the message |
 | Pane ≤ 520px | List rows use two lines, with the subject below |
 
 Sidebar, layout and remote image choices are remembered with `usePref`.
@@ -96,12 +100,12 @@ Sidebar, layout and remote image choices are remembered with `usePref`.
 
 | Component | Class | Rules |
 | --- | --- | --- |
-| Main button | `.btn--primary` | One per view: Send, Reply, Connect. `+ New` is the sidebar's |
+| Main button | `.btn--primary` | One per view: Send, Reply, Connect. `+ New` is in the Sent list |
 | Button | `.btn` | Other actions |
 | Quiet button | `.btn--ghost` | Rare or leaving actions: Mark unread, Close, Discard |
-| Icon button | `.icon-btn` | Header only. Needs `aria-label` and `title` |
+| Icon button | `.icon-btn` | Header only; the collapsed sidebar uses `.nav-item` with `data-tip`. Needs `aria-label` and `title` |
 | Text link | `.link` | Small secondary actions: Sign out, Cc/Bcc |
-| Chip | `.chip` | People and files. `.chip--bad` marks an invalid address |
+| Chip | `.chip` | Recipients in compose, and files. `.chip--bad` marks an invalid address |
 | Field | `.field` | Label and value on one line with a divider below |
 | Note | `.note` | Message inside a view; `--warn` and `--error` variants |
 | Empty state | `.empty` | Centered text for empty, loading and failed views |

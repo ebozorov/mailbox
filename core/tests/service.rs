@@ -115,7 +115,40 @@ async fn account_lifecycle_and_draft_send() {
     assert!(got.bcc.is_empty());
     assert_eq!(got.attachments.len(), 1);
 
+    // Qidiruv lokal nusxadan: sinxronlashdan oldin matn yo'q, keyin bor va o'qilgan deb belgilanmaydi
+    let word = format!("qidiruv{}", std::process::id());
+    let note = Outgoing {
+        to: vec!["me@example.org".into()],
+        subject: format!("Note {word}"),
+        body: format!("matn-{word}"),
+        ..Default::default()
+    };
+    svc.send(note, None).await.unwrap();
+    for _ in 0..30 {
+        if svc.list(Folder::Inbox).await.unwrap().iter().any(|m| m.subject.contains(&word)) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    svc.list(Folder::Sent).await.unwrap();
+    assert!(svc.search(&format!("matn-{word}")).await.is_empty());
+    svc.sync().await.unwrap();
+    let hits = svc.search(&format!("matn-{word}")).await;
+    assert_eq!(hits.iter().map(|h| h.summary.folder).collect::<Vec<_>>(), [Folder::Inbox, Folder::Sent]);
+    assert!(!hits[0].summary.seen && hits[0].snippet.is_some());
+    svc.move_to(Folder::Inbox, hits[0].summary.uid, Folder::Archive).await.unwrap();
+    svc.sync().await.unwrap();
+    assert!(svc.search(&word).await.iter().all(|h| h.summary.folder != Folder::Inbox));
+    // Matn diskda ochiq turmaydi, kalit keyring'da
+    let index = std::fs::read_to_string(dir.join("mail.json")).unwrap();
+    assert!(index.contains(&word) && !index.contains(&format!("matn-{word}")));
+    assert!(store.get("me@example.org#mail-key").unwrap().is_some());
+    // Qayta ishga tushganda ham serversiz topiladi
+    assert!(!Service::new(&dir, store.clone()).search(&format!("matn-{word}")).await.is_empty());
+
     svc.remove_account().await.unwrap();
+    assert!(svc.search(&word).await.is_empty() && !dir.join("mail.json").exists() && !dir.join("mail").exists());
+    assert!(store.get("me@example.org#mail-key").unwrap().is_none());
     assert!(svc.account().await.unwrap().is_none());
     assert!(store.get("me@example.org").unwrap().is_none());
     let _ = std::fs::remove_dir_all(&dir);

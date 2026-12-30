@@ -38,6 +38,8 @@ function WindowControls() {
 
 interface Props {
   title: string;
+  /** Sarlavha ustiga borganda chiqadigan izoh */
+  titleTip?: string;
   /** Sarlavhadan oldingi tugmalar */
   left?: ReactNode;
   /** O'ng tomondagi tugmalar */
@@ -45,11 +47,11 @@ interface Props {
 }
 
 /** Panel sarlavhasi — oynaning sarlavhasi ham shu: ushlab sudrash va ikki marta bosib kattalashtirish mumkin */
-export default function PanelHeader({ title, left, children }: Props) {
+export default function PanelHeader({ title, titleTip, left, children }: Props) {
   return (
     <header className="panel__header" data-tauri-drag-region="deep">
       {left}
-      <h1>{title}</h1>
+      <h1 title={titleTip}>{title}</h1>
       {children}
       {isTauri() && <WindowControls />}
     </header>

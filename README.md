@@ -11,11 +11,12 @@ This is a hobby project, made for our own use and shared with everyone.
 - Finds server settings from your email address, or lets you enter them by hand
 - Inbox, Drafts, Sent, Archive and Trash
 - Read, reply, reply all, forward, archive, delete, restore, save drafts
+- Search all folders by sender, recipient, subject and text, from a local copy
 - Send and save attachments (up to 25 MB per message), Cc and Bcc
 - Passwords are kept in the system keyring, never in a file
 - Scripts in HTML mail are blocked; remote images load only when you allow them
 
-Not there yet: search, messages older than the latest 50 in a folder, new mail notifications,
+Not there yet: messages older than the latest 50 in a folder, new mail notifications,
 multiple accounts, and Outlook/Hotmail sign-in (it needs OAuth).
 
 ## Install and run
@@ -61,7 +62,14 @@ Enter your email and password and press **Connect**. Gmail, Yahoo and iCloud nee
 password instead of your normal one. The password is saved in the system keyring, so GNOME
 Keyring or KWallet must be running.
 
-Settings are stored in `~/.config/mailbox/`.
+Settings are stored in `~/.config/mailbox/`. So is a local copy of the messages the app has
+loaded, used for search:
+
+- `mail.json`: sender, recipients, subject and date. Not encrypted, readable only by your user.
+- `mail/`: the text of each message in its own file, encrypted with AES-256-GCM. The key is in the
+  system keyring. Attachments are not saved.
+
+Signing out deletes the copy and its key.
 
 **Update:** run the install command again. It stops if you already have the newest version.
 

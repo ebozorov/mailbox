@@ -54,6 +54,11 @@ export interface Summary {
   messageId: string | null;
 }
 
+/** Qidiruv natijasi; so'z xat matnida topilgan bo'lsa, o'sha joydan parcha bilan */
+export interface Hit extends Summary {
+  snippet: string | null;
+}
+
 export interface FullMessage extends Summary {
   cc: Addr[];
   bcc: Addr[];
@@ -115,6 +120,14 @@ export const addrLabel = (a: Addr | null | undefined) => (a ? a.name || a.email 
 // Vergul kabi maxsus belgili ismlar RFC 5322 bo'yicha qo'shtirnoqqa olinadi, aks holda manzil o'qilmaydi
 const quoteName = (n: string) => (/[()<>[\]:;@\\,."]/.test(n) ? `"${n.replace(/(["\\])/g, "\\$1")}"` : n);
 export const addrFull = (a: Addr) => (a.name ? `${quoteName(a.name)} <${a.email}>` : a.email);
+
+/** Kimdan/kimga — xat ustida ko'rsatilmaydi, mavzu tooltip'ida turadi */
+export const peopleTip = (m: Summary & Partial<Pick<FullMessage, "cc" | "bcc">>) => {
+  const line = (label: string, l: Addr[] = []) => l.length > 0 && `${label}: ${l.map(addrFull).join(", ")}`;
+  return [line("From", m.from ? [m.from] : []), line("To", m.to), line("Cc", m.cc), line("Bcc", m.bcc)]
+    .filter(Boolean)
+    .join("\n");
+};
 
 /** Xatning biriktirmalarini yangi xatga ulash (serverdagi nusxasidan olinadi) */
 export const filesOf = (m: FullMessage): OutgoingFile[] =>

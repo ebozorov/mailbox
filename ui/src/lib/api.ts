@@ -1,7 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { demoBackend } from "./demo";
 import type {
-  Account, Discovery, Folder, FullMessage, NewAccount, Outgoing, OutgoingFile, Summary,
+  Account, Discovery, Folder, FullMessage, Hit, NewAccount, Outgoing, OutgoingFile, Summary,
 } from "./types";
 
 export class ApiError extends Error {
@@ -17,6 +17,10 @@ export interface Backend {
   addAccount(input: NewAccount): Promise<Account>;
   removeAccount(): Promise<void>;
   list(folder: Folder): Promise<Summary[]>;
+  /** Qidiruv uchun lokal nusxani serverdan to'ldiradi */
+  sync(): Promise<void>;
+  /** Barcha papkalardan, faqat lokal nusxa bo'yicha */
+  search(query: string): Promise<Hit[]>;
   get(folder: Folder, uid: number): Promise<FullMessage>;
   setSeen(folder: Folder, uid: number, seen: boolean): Promise<void>;
   move(folder: Folder, uid: number, target: Folder): Promise<void>;
@@ -46,6 +50,8 @@ const tauriBackend: Backend = {
   addAccount: (input) => call("add_account", { input }),
   removeAccount: () => call("remove_account"),
   list: (folder) => call("list_messages", { folder }),
+  sync: () => call("sync_messages"),
+  search: (query) => call("search_messages", { query }),
   get: (folder, uid) => call("get_message", { folder, uid }),
   setSeen: (folder, uid, seen) => call("set_seen", { folder, uid, seen }),
   move: (folder, uid, target) => call("move_message", { folder, uid, target }),

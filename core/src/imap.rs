@@ -25,6 +25,8 @@ type Session = async_imap::Session<Stream>;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const OP_TIMEOUT: Duration = Duration::from_secs(60);
+/// Qidiruv uchun har xatning faqat boshini olamiz: matn odatda shu yerda, biriktirmalar esa keyin
+const HEAD_BYTES: u32 = 256 * 1024;
 /// Butun xatni (biriktirmalari bilan) yuklash yoki serverga qo'yish
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -105,6 +107,26 @@ impl ImapClient {
     /// Xom xat (biriktirmalarni olish uchun); o'qilgan deb belgilamaydi
     pub async fn raw(&self, folder: Folder, uid: u32) -> Result<Vec<u8>> {
         self.with_limit(TRANSFER_TIMEOUT, move |c| Box::pin(c.raw(folder, uid))).await
+    }
+
+    /// Berilgan xatlardan serverda borlari
+    pub async fn summaries(&self, folder: Folder, uids: &[u32]) -> Result<Vec<Summary>> {
+        let set = uid_set(uids);
+        self.with(move |c| {
+            let set = set.clone();
+            Box::pin(async move { c.summaries(folder, &set).await })
+        })
+        .await
+    }
+
+    /// Xatlarning boshlanish qismi (UID, baytlar); o'qilgan deb belgilamaydi
+    pub async fn heads(&self, folder: Folder, uids: &[u32]) -> Result<Vec<(u32, Vec<u8>)>> {
+        let set = uid_set(uids);
+        self.with_limit(TRANSFER_TIMEOUT, move |c| {
+            let set = set.clone();
+            Box::pin(async move { c.heads(folder, &set).await })
+        })
+        .await
     }
 
     pub async fn set_seen(&self, folder: Folder, uid: u32, seen: bool) -> Result<()> {
@@ -207,6 +229,21 @@ fn is_deleted(f: &Fetch) -> bool {
     f.flags().any(|fl| matches!(fl, Flag::Deleted))
 }
 
+const SUMMARY_QUERY: &str = "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE MESSAGE-ID)])";
+
+fn summaries(fetches: &[Fetch], folder: Folder) -> Vec<Summary> {
+    let live = fetches.iter().filter(|f| !is_deleted(f));
+    live.filter_map(|f| {
+        let uid = f.uid?;
+        Some(message::summary(f.header().unwrap_or_default(), uid, folder, is_seen(f), internal_date(f)))
+    })
+    .collect()
+}
+
+fn uid_set(uids: &[u32]) -> String {
+    uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",")
+}
+
 fn internal_date(f: &Fetch) -> Option<String> {
     f.internal_date().map(|d| d.to_rfc3339())
 }
@@ -304,23 +341,18 @@ impl Conn {
         let Some(exists) = self.select(folder).await? else { return Ok(vec![]) };
         let Some(range) = seq_range(exists, limit) else { return Ok(vec![]) };
 
-        let fetches: Vec<Fetch> = self
-            .session
-            .fetch(&range, "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE MESSAGE-ID)])")
-            .await?
-            .try_collect()
-            .await?;
-
-        let mut out: Vec<Summary> = fetches
-            .iter()
-            .filter(|f| !is_deleted(f))
-            .filter_map(|f| {
-                let uid = f.uid?;
-                Some(message::summary(f.header().unwrap_or_default(), uid, folder, is_seen(f), internal_date(f)))
-            })
-            .collect();
+        let fetches: Vec<Fetch> = self.session.fetch(&range, SUMMARY_QUERY).await?.try_collect().await?;
+        let mut out = summaries(&fetches, folder);
         out.sort_by_key(|m| std::cmp::Reverse(m.uid));
         Ok(out)
+    }
+
+    async fn summaries(&mut self, folder: Folder, set: &str) -> Result<Vec<Summary>> {
+        if set.is_empty() || self.select(folder).await?.is_none() {
+            return Ok(vec![]);
+        }
+        let fetches: Vec<Fetch> = self.session.uid_fetch(set, SUMMARY_QUERY).await?.try_collect().await?;
+        Ok(summaries(&fetches, folder))
     }
 
     async fn fetch_full(&mut self, folder: Folder, uid: u32) -> Result<Fetch> {
@@ -334,6 +366,27 @@ impl Conn {
             .try_collect()
             .await?;
         fetches.into_iter().find(|f| f.uid == Some(uid)).ok_or(Error::NotFound)
+    }
+
+    async fn heads(&mut self, folder: Folder, set: &str) -> Result<Vec<(u32, Vec<u8>)>> {
+        if set.is_empty() || self.select(folder).await?.is_none() {
+            return Ok(vec![]);
+        }
+        let sizes: Vec<Fetch> = self.session.uid_fetch(set, "(UID RFC822.SIZE)").await?.try_collect().await?;
+        let (large, small): (Vec<_>, Vec<_>) =
+            sizes.iter().filter_map(|f| Some((f.uid?, f.size?))).partition(|(_, size)| *size > HEAD_BYTES);
+
+        // Qisman FETCH javobini ba'zi serverlar nostandart yozadi, shuning uchun u faqat katta xatlarga
+        let mut out = vec![];
+        for (mails, body) in [(small, "BODY.PEEK[]".to_string()), (large, format!("BODY.PEEK[]<0.{HEAD_BYTES}>"))] {
+            if mails.is_empty() {
+                continue;
+            }
+            let set = uid_set(&mails.iter().map(|(uid, _)| *uid).collect::<Vec<_>>());
+            let fetches: Vec<Fetch> = self.session.uid_fetch(set, format!("(UID {body})")).await?.try_collect().await?;
+            out.extend(fetches.iter().filter_map(|f| Some((f.uid?, f.body()?.to_vec()))));
+        }
+        Ok(out)
     }
 
     async fn raw(&mut self, folder: Folder, uid: u32) -> Result<Vec<u8>> {
@@ -423,6 +476,18 @@ mod tests {
         assert_eq!(seq_range(10, 50).as_deref(), Some("1:10"));
         assert_eq!(seq_range(120, 50).as_deref(), Some("71:120"));
         assert_eq!(seq_range(50, 50).as_deref(), Some("1:50"));
+    }
+
+    /// Katta xatlarning qisman javobi (RFC 3501 ko'rinishi) `Fetch::body` kutgan shaklda o'qiladi
+    #[test]
+    fn parses_partial_body() {
+        use async_imap::imap_proto::{AttributeValue, Response};
+        let raw = b"* 1 FETCH (UID 2 BODY[]<0> {5}\r\nhello)\r\n";
+        let (_, res) = Response::parse(raw).unwrap();
+        let Response::Fetch(_, attrs) = res else { panic!("{res:?}") };
+        assert!(attrs.iter().any(
+            |a| matches!(a, AttributeValue::BodySection { section: None, data: Some(d), .. } if d.as_ref() == b"hello")
+        ));
     }
 
     /// Boshqa klient \Deleted qilib qo'ygan xat bizning o'chirishimizdan omon qolishi kerak —
