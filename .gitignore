@@ -2,11 +2,11 @@
 node_modules/
 
 # ── Build natijalari ──────────────────────────
-/dist/
+/ui/dist/
 target/
 *.tsbuildinfo
 # Tauri avtomatik yaratadigan sxemalar
-src-tauri/gen/
+desktop/gen/
 
 # ── Maxfiy ma'lumotlar ────────────────────────
 .env

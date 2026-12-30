@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "../api";
-import { formatDate, formatSize } from "../format";
-import { addrFull, addrLabel, type Folder, type FullMessage } from "../types";
-import { usePref } from "../usePref";
+import { api } from "../lib/api";
+import { formatDate, formatSize } from "../lib/format";
+import { addrFull, addrLabel, type Folder, type FullMessage } from "../lib/types";
+import { usePref } from "../lib/usePref";
 
 interface Props {
   folder: Folder;
@@ -41,7 +41,7 @@ function HtmlBody({ html, images }: { html: string; images: boolean }) {
     // sandbox yangi oyna ochishni bloklaydi — target="_blank" havolalar ham bosiladigan bo'lsin
     d.querySelectorAll("a[target], area[target], base[target]").forEach((a) => a.removeAttribute("target"));
     // Havolalarni ota sahifadan ushlaymiz. WebKitGTK'da bu hodisa kelmaydi —
-    // u yerda src-tauri/src/lib.rs dagi external_links ishlaydi
+    // u yerda desktop/src/lib.rs dagi external_links ishlaydi
     d.addEventListener("click", (e) => {
       const a = (e.target as Element | null)?.closest?.("a[href]");
       if (!a) return;

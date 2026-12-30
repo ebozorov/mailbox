@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["src-tauri", "crates/mail-core"]
+members = ["core", "desktop"]
 
 [profile.release]
 codegen-units = 1

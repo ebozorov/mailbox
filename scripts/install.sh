@@ -1,8 +1,8 @@
 #!/bin/sh
 # Mailbox o'rnatuvchisi (Linux amd64 / arm64). Hammasi uy papkasiga o'rnatiladi, sudo kerak emas.
 #
-#   curl -fsSL https://github.com/ebozorov/mailbox/raw/main/install.sh | sh
-#   curl -fsSL https://github.com/ebozorov/mailbox/raw/main/install.sh | sh -s -- v0.1.0
+#   curl -fsSL https://github.com/ebozorov/mailbox/raw/main/scripts/install.sh | sh
+#   curl -fsSL https://github.com/ebozorov/mailbox/raw/main/scripts/install.sh | sh -s -- v0.1.0
 #
 # Versiya berilmasa: oxirgi barqaror release, u bo'lmasa oxirgi pre-release.
 # O'rnatilgani eng yangisi bo'lsa to'xtaydi; versiya aniq berilsa, uni qayta (yoki eskisini) o'rnatadi.
@@ -166,7 +166,9 @@ main() {
   chmod 755 "$tmp/$file"
   mv -f "$tmp/$file" "$target"
 
-  if fetch -o "$tmp/icon.svg" "https://github.com/$REPO/raw/$tag/public/icon.svg"; then
+  # Older releases keep the icon in public/, newer ones in ui/public/
+  if fetch -o "$tmp/icon.svg" "https://github.com/$REPO/raw/$tag/ui/public/icon.svg" 2>/dev/null ||
+    fetch -o "$tmp/icon.svg" "https://github.com/$REPO/raw/$tag/public/icon.svg"; then
     chmod 644 "$tmp/icon.svg"
     mv -f "$tmp/icon.svg" "$icon"
   else

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
-import { api, ApiError } from "../api";
+import { api, ApiError } from "../lib/api";
 import PanelHeader from "./PanelHeader";
-import type { Account, Discovery, Security, Server } from "../types";
+import type { Account, Discovery, Security, Server } from "../lib/types";
 
 interface Props {
   onDone: (a: Account) => void;

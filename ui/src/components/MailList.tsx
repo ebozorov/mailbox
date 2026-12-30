@@ -1,5 +1,5 @@
-import { formatDate } from "../format";
-import { addrLabel, type Summary } from "../types";
+import { formatDate } from "../lib/format";
+import { addrLabel, type Summary } from "../lib/types";
 
 interface Props {
   mails: Summary[] | undefined;

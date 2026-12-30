@@ -1,4 +1,4 @@
-import { FOLDERS, type Folder } from "../types";
+import { FOLDERS, type Folder } from "../lib/types";
 
 interface Props {
   active: Folder | null;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api } from "./lib/api";
 import AccountSetup from "./components/AccountSetup";
 import Compose from "./components/Compose";
 import Icon from "./components/Icon";
@@ -9,8 +9,8 @@ import PanelHeader from "./components/PanelHeader";
 import Sidebar from "./components/Sidebar";
 import {
   FOLDERS, addrFull, filesOf, type Account, type Addr, type ComposeInit, type Folder, type FullMessage, type Summary, type View,
-} from "./types";
-import { usePref } from "./usePref";
+} from "./lib/types";
+import { usePref } from "./lib/usePref";
 
 const POLL_MS = 60_000;
 

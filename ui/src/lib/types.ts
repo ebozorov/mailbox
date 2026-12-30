@@ -1,4 +1,4 @@
-// Rust tarafidagi (crates/mail-core) serde tuzilmalari bilan mos
+// Rust tarafidagi (core/) serde tuzilmalari bilan mos
 
 export type Folder = "inbox" | "drafts" | "sent" | "archive" | "trash";
 export type Security = "tls" | "starttls" | "plain";

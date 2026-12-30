@@ -23,10 +23,10 @@ multiple accounts, and Outlook/Hotmail sign-in (it needs OAuth).
 **1. Install**
 
 ```sh
-curl -fsSL https://github.com/ebozorov/mailbox/raw/main/install.sh | sh
+curl -fsSL https://github.com/ebozorov/mailbox/raw/main/scripts/install.sh | sh
 ```
 
-[The script](install.sh) detects your architecture (amd64 or arm64), finds the newest release,
+[The script](scripts/install.sh) detects your architecture (amd64 or arm64), finds the newest release,
 shows you which one it is and asks before installing. It needs no `sudo` and puts everything in
 your home folder:
 
@@ -42,7 +42,7 @@ If `~/.local/bin` is not in your `PATH`, it offers to add it to your shell's con
 To install a specific [release](https://github.com/ebozorov/mailbox/releases):
 
 ```sh
-curl -fsSL https://github.com/ebozorov/mailbox/raw/main/install.sh | sh -s -- v0.1.0-beta.2
+curl -fsSL https://github.com/ebozorov/mailbox/raw/main/scripts/install.sh | sh -s -- v0.1.0-beta.2
 ```
 
 Add `-y` to install without questions; `PATH` is then left alone.
@@ -84,7 +84,12 @@ make build     # build packages
 make test      # unit tests and type check
 ```
 
-The mail logic lives in `crates/mail-core`, the Tauri shell in `src-tauri`, the UI in `src`.
+| Folder | What is in it |
+| --- | --- |
+| `ui` | The interface (React, TypeScript) |
+| `desktop` | The Tauri desktop shell |
+| `core` | The mail logic (IMAP, SMTP), independent of Tauri |
+| `scripts` | The install script |
 
 ## Forks and suggestions
 

@@ -1,7 +1,7 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { api } from "../api";
-import { formatSize } from "../format";
-import type { ComposeInit, Outgoing, OutgoingFile } from "../types";
+import { api } from "../lib/api";
+import { formatSize } from "../lib/format";
+import type { ComposeInit, Outgoing, OutgoingFile } from "../lib/types";
 
 interface Props {
   init: ComposeInit;

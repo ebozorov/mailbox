@@ -41,6 +41,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: ui/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -49,16 +50,17 @@ jobs:
           key: release-${{ matrix.arch }}
 
       - run: npm ci
+        working-directory: ui
 
       - name: Set version
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          jq --arg v "$VERSION" '.version = $v' src-tauri/tauri.conf.json > tauri.conf.tmp
-          mv tauri.conf.tmp src-tauri/tauri.conf.json
+          jq --arg v "$VERSION" '.version = $v' desktop/tauri.conf.json > tauri.conf.tmp
+          mv tauri.conf.tmp desktop/tauri.conf.json
 
       - name: Build packages
-        run: npx tauri build --bundles deb,appimage
+        run: ui/node_modules/.bin/tauri build --bundles deb,appimage
 
       - name: Collect
         env:

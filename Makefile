@@ -16,7 +16,7 @@ GREENMAIL_OPTS := -Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 \
 
 HAS_WEBKIT := $(shell pkg-config --exists webkit2gtk-4.1 && echo yes)
 
-run: node_modules
+run: ui/node_modules
 ifeq ($(HAS_WEBKIT),yes)
 	@$(MAKE) --no-print-directory desktop
 else
@@ -24,31 +24,31 @@ else
 	@$(MAKE) --no-print-directory web
 endif
 
-web: node_modules
-	npx vite --open
+web: ui/node_modules
+	cd ui && npx vite --open
 
-desktop: node_modules
-	npx tauri dev
+desktop: ui/node_modules
+	ui/node_modules/.bin/tauri dev
 
-build: node_modules
-	npx tauri build
+build: ui/node_modules
+	ui/node_modules/.bin/tauri build
 
-node_modules: package.json
-	npm install
-	@touch node_modules
+ui/node_modules: ui/package.json
+	cd ui && npm install
+	@touch ui/node_modules
 
 deps:
 	sudo apt install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
 		libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
 
-test: node_modules
+test: ui/node_modules
 	cargo test -p mail-core
-	npx tsc -b
+	cd ui && npx tsc -b
 
-test-all: node_modules greenmail-up
+test-all: ui/node_modules greenmail-up
 	GREENMAIL=1 KEYRING=1 NETWORK=1 cargo test -p mail-core; \
 		status=$$?; $(MAKE) --no-print-directory greenmail-down; exit $$status
-	npx tsc -b
+	cd ui && npx tsc -b
 
 greenmail-up:
 	@docker rm -f mc-greenmail >/dev/null 2>&1 || true
@@ -64,4 +64,4 @@ greenmail-down:
 	@docker rm -f mc-greenmail >/dev/null 2>&1 || true
 
 clean:
-	rm -rf dist target
+	rm -rf ui/dist target

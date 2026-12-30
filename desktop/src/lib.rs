@@ -1,5 +1,5 @@
 //! Tauri qatlami: UI'dan keladigan chaqiruvlarni mail-core servisiga uzatadi.
-//! Barcha mantiq crates/mail-core ichida (u yerda testlar ham bor).
+//! Barcha mantiq core/ ichida (u yerda testlar ham bor).
 
 use std::sync::Arc;
 

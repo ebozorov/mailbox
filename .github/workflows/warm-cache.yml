@@ -5,7 +5,7 @@ name: Warm release cache
 on:
   push:
     branches: [main]
-    paths: [Cargo.lock, package-lock.json, .github/workflows/build.yml]
+    paths: [Cargo.lock, ui/package-lock.json, .github/workflows/build.yml]
   workflow_dispatch:
 
 permissions:
