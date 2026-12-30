@@ -1,4 +1,4 @@
-# Mail
+# Mailbox
 
 A small, simple, open source mail client for Linux. IMAP and SMTP, one account, no tracking.
 
@@ -20,47 +20,57 @@ sign-in (it needs OAuth).
 
 ## Install and run
 
-**1. Check your architecture**
+**1. Install**
 
 ```sh
-uname -m    # x86_64 → amd64, aarch64 → arm64
+curl -fsSL https://github.com/ebozorov/mailbox/raw/main/install.sh | sh
 ```
 
-**2. Download**
+[The script](install.sh) detects your architecture (amd64 or arm64), finds the newest release,
+shows you which one it is and asks before installing. It needs no `sudo` and puts everything in
+your home folder:
 
-Open [Releases](https://github.com/ebozorov/mailbox/releases), pick the newest version and
-download the file for your architecture:
+| What | Where |
+| --- | --- |
+| Program | `~/.local/bin/mailbox` |
+| Menu entry | `~/.local/share/applications/mailbox.desktop` |
+| Icon | `~/.local/share/icons/hicolor/scalable/apps/mailbox.svg` |
 
-- Debian, Ubuntu, Mint: `mail_<version>_linux-<arch>.deb`
-- Other distributions: `mail_<version>_linux-<arch>.AppImage`
+If `~/.local/bin` is not in your `PATH`, it offers to add it to your shell's config file
+(such as `.bashrc` or `.bash_profile`). Nothing is changed unless you answer yes.
 
-**3. Install and run**
-
-With the `.deb`:
+To install a specific [release](https://github.com/ebozorov/mailbox/releases):
 
 ```sh
-cd ~/Downloads
-sudo apt install ./mail_*_linux-*.deb
-mail-client    # or open "Mail" from the applications menu
+curl -fsSL https://github.com/ebozorov/mailbox/raw/main/install.sh | sh -s -- v0.1.0-beta.2
 ```
 
-With the `.AppImage` (nothing to install):
+Add `-y` to install without questions; `PATH` is then left alone.
+
+**2. Run**
+
+Open **Mailbox** from the applications menu, or run:
 
 ```sh
-cd ~/Downloads
-chmod +x mail_*_linux-*.AppImage
-./mail_*_linux-*.AppImage
+mailbox
 ```
 
-If the AppImage complains about FUSE, add `--appimage-extract-and-run` to the last command.
-
-**4. Add your account**
+**3. Add your account**
 
 Enter your email and password and press **Connect**. Gmail, Yahoo and iCloud need an app
 password instead of your normal one. The password is saved in the system keyring, so GNOME
 Keyring or KWallet must be running.
 
-To remove the `.deb` version: `sudo apt remove mail`
+Settings are stored in `~/.config/mailbox/`.
+
+**Update:** run the install command again.
+
+**Remove:**
+
+```sh
+rm ~/.local/bin/mailbox ~/.local/share/applications/mailbox.desktop \
+   ~/.local/share/icons/hicolor/scalable/apps/mailbox.svg
+```
 
 ## Build from source
 
