@@ -3,14 +3,26 @@
 use std::time::Duration;
 
 use lettre::address::Envelope;
-use lettre::message::header::ContentType;
-use lettre::message::Mailbox;
+use lettre::message::header::{ContentTransferEncoding, ContentType};
+use lettre::message::{Attachment, Body, Mailbox, MessageBuilder, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use serde::Deserialize;
 
-use crate::config::{Account, Security};
+use crate::config::{Account, Folder, Security};
+use crate::message::AttachmentData;
 use crate::{Error, Result};
+
+/// Ko'p serverlar 25 MB atrofida cheklaydi
+pub const MAX_ATTACHMENTS: usize = 25 * 1024 * 1024;
+
+/// Biriktirma manbasi: tanlangan fayl yoki serverdagi xatning biriktirmasi (Forward, qoralama)
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum AttachmentSource {
+    File { id: u64 },
+    Message { folder: Folder, uid: u32, index: usize },
+}
 
 /// UI'dan keladigan yangi xat
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -21,23 +33,52 @@ pub struct Outgoing {
     #[serde(default)]
     pub cc: Vec<String>,
     #[serde(default)]
+    pub bcc: Vec<String>,
+    #[serde(default)]
     pub subject: String,
     #[serde(default)]
     pub body: String,
     /// Javob berilayotgan xatning Message-ID'si (zanjir uchun)
     #[serde(default)]
     pub in_reply_to: Option<String>,
+    #[serde(default)]
+    pub attachments: Vec<AttachmentSource>,
 }
 
 /// Tayyor xat: SMTP uchun obyekt va Sent/Drafts'ga APPEND uchun xom baytlar
 pub struct Built {
+    /// Oluvchilarga ketadigan nusxa — Bcc sarlavhasisiz
     pub message: Message,
+    /// O'zimizning nusxa — Bcc saqlanadi
     pub raw: Vec<u8>,
     pub message_id: String,
 }
 
 fn mailbox(s: &str) -> Result<Mailbox> {
     s.trim().parse::<Mailbox>().map_err(|_| Error::InvalidAddress(s.trim().to_string()))
+}
+
+fn mailboxes(list: &[String]) -> Result<Vec<Mailbox>> {
+    list.iter().filter(|s| !s.trim().is_empty()).map(|s| mailbox(s)).collect()
+}
+
+fn finish(b: MessageBuilder, text: &str, files: &[AttachmentData]) -> Result<Message> {
+    let res = if files.is_empty() {
+        b.header(ContentType::TEXT_PLAIN).body(text.to_string())
+    } else {
+        let mut parts = MultiPart::mixed().singlepart(SinglePart::plain(text.to_string()));
+        for f in files {
+            let mime = ContentType::parse(&f.mime)
+                .or_else(|_| ContentType::parse("application/octet-stream"))
+                .map_err(|e| Error::Other(e.to_string()))?;
+            // Doim base64: boshqa kodlashlarda matnli fayllarning qator oxirlari o'zgarishi mumkin
+            let body = Body::new_with_encoding(f.data.clone(), ContentTransferEncoding::Base64)
+                .map_err(|_| Error::Other(format!("Can't attach {}", f.name)))?;
+            parts = parts.singlepart(Attachment::new(f.name.clone()).body(body, mime));
+        }
+        b.multipart(parts)
+    };
+    res.map_err(|e| Error::Other(e.to_string()))
 }
 
 fn new_message_id(account: &Account) -> String {
@@ -55,15 +96,19 @@ fn rand_u64() -> u64 {
 }
 
 /// `draft = true` bo'lsa qabul qiluvchisiz ham yasaladi (qoralama uchun).
-pub fn build(account: &Account, out: &Outgoing, draft: bool) -> Result<Built> {
+/// `files` — `out.attachments`dagi manbalarning yuklangan mazmuni.
+pub fn build(account: &Account, out: &Outgoing, files: &[AttachmentData], draft: bool) -> Result<Built> {
     let from = Mailbox::new(
         Some(account.name.clone()).filter(|n| !n.trim().is_empty()),
         account.email.parse().map_err(|_| Error::InvalidAddress(account.email.clone()))?,
     );
-    let to: Vec<Mailbox> = out.to.iter().filter(|s| !s.trim().is_empty()).map(|s| mailbox(s)).collect::<Result<_>>()?;
-    let cc: Vec<Mailbox> = out.cc.iter().filter(|s| !s.trim().is_empty()).map(|s| mailbox(s)).collect::<Result<_>>()?;
-    if !draft && to.is_empty() && cc.is_empty() {
+    let (to, cc, bcc) = (mailboxes(&out.to)?, mailboxes(&out.cc)?, mailboxes(&out.bcc)?);
+    let no_recipients = to.is_empty() && cc.is_empty() && bcc.is_empty();
+    if !draft && no_recipients {
         return Err(Error::InvalidAddress("no recipients".into()));
+    }
+    if files.iter().map(|f| f.data.len()).sum::<usize>() > MAX_ATTACHMENTS {
+        return Err(Error::Other("Attachments are too large (25 MB at most)".into()));
     }
 
     let message_id = new_message_id(account);
@@ -78,18 +123,21 @@ pub fn build(account: &Account, out: &Outgoing, draft: bool) -> Result<Built> {
     for m in &cc {
         b = b.cc(m.clone());
     }
+    for m in &bcc {
+        b = b.bcc(m.clone());
+    }
     if let Some(id) = out.in_reply_to.as_deref().filter(|s| !s.is_empty()) {
         let id = format!("<{}>", id.trim_matches(['<', '>']));
         b = b.in_reply_to(id.clone()).references(id);
     }
-    if draft && to.is_empty() && cc.is_empty() {
+    if draft && no_recipients {
         // Qabul qiluvchi yo'q qoralama: lettre envelope talab qiladi, shuning uchun o'zimizni qo'yamiz
         let me = from.email.clone();
         b = b.envelope(Envelope::new(Some(me.clone()), vec![me]).map_err(|e| Error::Other(e.to_string()))?);
     }
 
-    let message = b.header(ContentType::TEXT_PLAIN).body(out.body.clone()).map_err(|e| Error::Other(e.to_string()))?;
-    let raw = message.formatted();
+    let raw = finish(b.clone().keep_bcc(), &out.body, files)?.formatted();
+    let message = finish(b, &out.body, files)?;
     Ok(Built { message, raw, message_id })
 }
 
@@ -167,7 +215,7 @@ mod tests {
             in_reply_to: Some("abc@example.org".into()),
             ..Default::default()
         };
-        let b = build(&acct(), &out, false).unwrap();
+        let b = build(&acct(), &out, &[], false).unwrap();
         let raw = String::from_utf8(b.raw).unwrap();
         assert!(raw.contains("To: Bob <bob@example.org>"));
         assert!(raw.contains("In-Reply-To: <abc@example.org>"));
@@ -183,7 +231,7 @@ mod tests {
             in_reply_to: Some("abc@example.org".into()),
             ..Default::default()
         };
-        let raw = build(&acct(), &out, true).unwrap().raw;
+        let raw = build(&acct(), &out, &[], true).unwrap().raw;
         let m = crate::message::full(&raw, 1, crate::Folder::Drafts, true, None);
         assert_eq!(m.summary.to[0].name.as_deref(), Some("Doe, John"));
         assert_eq!(m.cc[0].email, "carol@example.org");
@@ -192,15 +240,52 @@ mod tests {
     }
 
     #[test]
+    fn bcc_is_hidden_from_recipients() {
+        let out = Outgoing { bcc: vec!["secret@example.org".into()], ..Default::default() };
+        let b = build(&acct(), &out, &[], false).unwrap();
+        assert!(!String::from_utf8(b.message.formatted()).unwrap().contains("secret@example.org"));
+        assert_eq!(b.message.envelope().to()[0].to_string(), "secret@example.org");
+        let own = crate::message::full(&b.raw, 1, crate::Folder::Sent, true, None);
+        assert_eq!(own.bcc[0].email, "secret@example.org");
+    }
+
+    #[test]
+    fn attachments_roundtrip() {
+        let file = |name: &str, mime: &str, data: &[u8]| AttachmentData {
+            name: name.into(),
+            mime: mime.into(),
+            data: data.to_vec(),
+        };
+        let files = [
+            file("Ҳисобот №1, yakuniy.pdf", "application/pdf", &[0, 255, 13, 10, 10, 0]),
+            file("notes.txt", "text/plain", b"a\nb\r\nc\n"),
+            file("page.html", "text/html", "<p>ў</p>\n".as_bytes()),
+            file("empty.bin", "not a mime", b""),
+        ];
+        let out = Outgoing { body: "matn".into(), ..Default::default() };
+        let raw = build(&acct(), &out, &files, true).unwrap().raw;
+        let m = crate::message::full(&raw, 1, crate::Folder::Drafts, true, None);
+        assert_eq!(m.text.trim(), "matn");
+        assert!(m.html.is_none(), "HTML biriktirma xat matni emas");
+        assert_eq!(m.attachments.len(), files.len());
+        for (i, f) in files.iter().enumerate() {
+            let a = crate::message::attachment(&raw, i).unwrap();
+            assert_eq!((&a.name, &a.data), (&f.name, &f.data));
+        }
+        let big = [file("big", "application/zip", &vec![0; MAX_ATTACHMENTS + 1])];
+        assert!(build(&acct(), &out, &big, true).is_err());
+    }
+
+    #[test]
     fn requires_recipient_unless_draft() {
         let out = Outgoing { subject: "x".into(), ..Default::default() };
-        assert!(build(&acct(), &out, false).is_err());
-        assert!(build(&acct(), &out, true).is_ok());
+        assert!(build(&acct(), &out, &[], false).is_err());
+        assert!(build(&acct(), &out, &[], true).is_ok());
     }
 
     #[test]
     fn rejects_bad_address() {
         let out = Outgoing { to: vec!["not an address".into()], ..Default::default() };
-        assert!(matches!(build(&acct(), &out, false), Err(Error::InvalidAddress(_))));
+        assert!(matches!(build(&acct(), &out, &[], false), Err(Error::InvalidAddress(_))));
     }
 }

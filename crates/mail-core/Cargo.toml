@@ -13,6 +13,7 @@ rustls-platform-verifier = "0.7"
 futures = "0.3"
 lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "hostname", "tokio1", "tokio1-rustls", "aws-lc-rs", "rustls-platform-verifier"] }
 mail-parser = "0.11"
+mime_guess = { version = "2", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 roxmltree = "0.20"
 serde = { version = "1", features = ["derive"] }

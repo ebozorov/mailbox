@@ -25,6 +25,8 @@ type Session = async_imap::Session<Stream>;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const OP_TIMEOUT: Duration = Duration::from_secs(60);
+/// Butun xatni (biriktirmalari bilan) yuklash yoki serverga qo'yish
+const TRANSFER_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub struct ImapClient {
     account: Account,
@@ -59,13 +61,20 @@ impl ImapClient {
     where
         F: for<'a> Fn(&'a mut Conn) -> BoxFuture<'a, Result<T>>,
     {
+        self.with_limit(OP_TIMEOUT, op).await
+    }
+
+    async fn with_limit<T, F>(&self, limit: Duration, op: F) -> Result<T>
+    where
+        F: for<'a> Fn(&'a mut Conn) -> BoxFuture<'a, Result<T>>,
+    {
         let mut guard = self.conn.lock().await;
         for attempt in 0..2 {
             if guard.is_none() {
                 *guard = Some(Conn::open(&self.account, &self.password).await?);
             }
             let conn = guard.as_mut().expect("connected above");
-            let res = match timeout(OP_TIMEOUT, op(conn)).await {
+            let res = match timeout(limit, op(conn)).await {
                 Ok(r) => r,
                 Err(_) => Err(Error::Connect("operation timed out".into())),
             };
@@ -90,7 +99,12 @@ impl ImapClient {
 
     /// To'liq xat; o'qilgan deb belgilaydi
     pub async fn get(&self, folder: Folder, uid: u32) -> Result<FullMessage> {
-        self.with(move |c| Box::pin(c.get(folder, uid))).await
+        self.with_limit(TRANSFER_TIMEOUT, move |c| Box::pin(c.get(folder, uid))).await
+    }
+
+    /// Xom xat (biriktirmalarni olish uchun); o'qilgan deb belgilamaydi
+    pub async fn raw(&self, folder: Folder, uid: u32) -> Result<Vec<u8>> {
+        self.with_limit(TRANSFER_TIMEOUT, move |c| Box::pin(c.raw(folder, uid))).await
     }
 
     pub async fn set_seen(&self, folder: Folder, uid: u32, seen: bool) -> Result<()> {
@@ -118,7 +132,7 @@ impl ImapClient {
     /// Xatni papkaga qo'shadi (Sent nusxasi yoki qoralama). Yangi UID'ni qaytaradi.
     pub async fn append(&self, folder: Folder, raw: &[u8], flags: &str, message_id: &str) -> Result<Option<u32>> {
         let (raw, flags, message_id) = (raw.to_vec(), flags.to_string(), message_id.to_string());
-        self.with(move |c| {
+        self.with_limit(TRANSFER_TIMEOUT, move |c| {
             let (raw, flags, message_id) = (raw.clone(), flags.clone(), message_id.clone());
             Box::pin(async move { c.append(folder, &raw, &flags, &message_id).await })
         })
@@ -309,7 +323,7 @@ impl Conn {
         Ok(out)
     }
 
-    async fn get(&mut self, folder: Folder, uid: u32) -> Result<FullMessage> {
+    async fn fetch_full(&mut self, folder: Folder, uid: u32) -> Result<Fetch> {
         if self.select(folder).await?.is_none() {
             return Err(Error::NotFound);
         }
@@ -319,10 +333,18 @@ impl Conn {
             .await?
             .try_collect()
             .await?;
-        let f = fetches.iter().find(|f| f.uid == Some(uid)).ok_or(Error::NotFound)?;
+        fetches.into_iter().find(|f| f.uid == Some(uid)).ok_or(Error::NotFound)
+    }
+
+    async fn raw(&mut self, folder: Folder, uid: u32) -> Result<Vec<u8>> {
+        Ok(self.fetch_full(folder, uid).await?.body().ok_or(Error::NotFound)?.to_vec())
+    }
+
+    async fn get(&mut self, folder: Folder, uid: u32) -> Result<FullMessage> {
+        let f = self.fetch_full(folder, uid).await?;
         let raw = f.body().ok_or(Error::NotFound)?;
-        let msg = message::full(raw, uid, folder, true, internal_date(f));
-        if !is_seen(f) {
+        let msg = message::full(raw, uid, folder, true, internal_date(&f));
+        if !is_seen(&f) {
             self.store(uid, "+FLAGS.SILENT (\\Seen)").await?;
         }
         Ok(msg)

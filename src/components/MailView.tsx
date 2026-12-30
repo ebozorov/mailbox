@@ -8,7 +8,9 @@ interface Props {
   uid: number;
   onLoaded: (m: FullMessage) => void;
   onBack: () => void;
-  onReply: (m: FullMessage) => void;
+  canReplyAll: (m: FullMessage) => boolean;
+  onReply: (m: FullMessage, all: boolean) => void;
+  onForward: (m: FullMessage) => void;
   onArchive: (m: FullMessage) => void;
   onRestore: (m: FullMessage) => void;
   onDelete: (m: FullMessage) => void;
@@ -49,6 +51,8 @@ export default function MailView(p: Props) {
   const [mail, setMail] = useState<FullMessage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<"html" | "text">("html");
+  const [saving, setSaving] = useState<number | null>(null);
+  const [saveNote, setSaveNote] = useState<{ error: boolean; text: string } | null>(null);
   const { onLoaded } = p;
 
   useEffect(() => {
@@ -67,6 +71,19 @@ export default function MailView(p: Props) {
       live = false;
     };
   }, [p.folder, p.uid, onLoaded]);
+
+  const saveFile = async (index: number, name: string) => {
+    if (saving !== null) return;
+    setSaving(index);
+    setSaveNote(null);
+    try {
+      if (await api.saveAttachment(p.folder, p.uid, index)) setSaveNote({ error: false, text: `Saved ${name}` });
+    } catch (e) {
+      setSaveNote({ error: true, text: String((e as Error)?.message ?? e) });
+    } finally {
+      setSaving(null);
+    }
+  };
 
   if (error) {
     return (
@@ -90,6 +107,8 @@ export default function MailView(p: Props) {
         {mail.to.map((t) => <span key={t.email} className="chip" title={addrFull(t)}>{addrLabel(t)}</span>)}
         {mail.cc.length > 0 && <label>Cc:</label>}
         {mail.cc.map((t) => <span key={t.email} className="chip" title={addrFull(t)}>{addrLabel(t)}</span>)}
+        {mail.bcc.length > 0 && <label>Bcc:</label>}
+        {mail.bcc.map((t) => <span key={t.email} className="chip" title={addrFull(t)}>{addrLabel(t)}</span>)}
       </div>
 
       {mail.html && mode === "html" ? (
@@ -100,14 +119,28 @@ export default function MailView(p: Props) {
 
       {mail.attachments.length > 0 && (
         <div className="attachments">
-          {mail.attachments.map((a, i) => (
-            <span key={i} className="chip chip--file">{a.name} · {formatSize(a.size)}</span>
+          {mail.attachments.map((a) => (
+            <button
+              key={a.index}
+              type="button"
+              className="chip chip--file"
+              title={`Save ${a.name}`}
+              disabled={saving !== null}
+              onClick={() => saveFile(a.index, a.name)}
+            >
+              ↓ {a.name} · {saving === a.index ? "Saving…" : formatSize(a.size)}
+            </button>
           ))}
         </div>
       )}
+      {saveNote && (
+        <p className={"note" + (saveNote.error ? " note--error" : "")} role="status">{saveNote.text}</p>
+      )}
 
       <div className="actions">
-        <button className="btn btn--primary" onClick={() => p.onReply(mail)}>Reply</button>
+        <button className="btn btn--primary" onClick={() => p.onReply(mail, false)}>Reply</button>
+        {p.canReplyAll(mail) && <button className="btn" onClick={() => p.onReply(mail, true)}>Reply all</button>}
+        <button className="btn" onClick={() => p.onForward(mail)}>Forward</button>
         {mail.folder === "trash" ? (
           <button className="btn" onClick={() => p.onRestore(mail)}>Move to Inbox</button>
         ) : (

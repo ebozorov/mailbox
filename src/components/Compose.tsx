@@ -1,6 +1,7 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api } from "../api";
-import type { ComposeInit, Outgoing } from "../types";
+import { formatSize } from "../format";
+import type { ComposeInit, Outgoing, OutgoingFile } from "../types";
 
 interface Props {
   init: ComposeInit;
@@ -21,9 +22,10 @@ interface RecipientsProps {
   input: string;
   setInput: (s: string) => void;
   autoFocus?: boolean;
+  children?: ReactNode;
 }
 
-function Recipients({ id, label, list, setList, input, setInput, autoFocus }: RecipientsProps) {
+function Recipients({ id, label, list, setList, input, setInput, autoFocus, children }: RecipientsProps) {
   const commit = () => {
     const v = input.trim().replace(/,$/, "");
     if (v && !list.includes(v)) setList([...list, v]);
@@ -59,6 +61,7 @@ function Recipients({ id, label, list, setList, input, setInput, autoFocus }: Re
         onKeyDown={onKey}
         onBlur={commit}
       />
+      {children}
     </div>
   );
 }
@@ -66,10 +69,12 @@ function Recipients({ id, label, list, setList, input, setInput, autoFocus }: Re
 export default function Compose({ init, onSent, onClose, onDraftSaved }: Props) {
   const [to, setTo] = useState<string[]>(init.to);
   const [toInput, setToInput] = useState("");
-  // Hozircha Cc faqat uni o'z ichiga olgan qoralamalarda ko'rinadi
   const [cc, setCc] = useState<string[]>(init.cc ?? []);
   const [ccInput, setCcInput] = useState("");
-  const hasCc = !!init.cc?.length;
+  const [bcc, setBcc] = useState<string[]>(init.bcc ?? []);
+  const [bccInput, setBccInput] = useState("");
+  const [showCc, setShowCc] = useState(!!(init.cc?.length || init.bcc?.length));
+  const [files, setFiles] = useState<OutgoingFile[]>(init.attachments ?? []);
   const [subject, setSubject] = useState(init.subject);
   const [body, setBody] = useState(init.body);
   const [draftUid, setDraftUid] = useState<number | null>(init.draftUid ?? null);
@@ -80,11 +85,30 @@ export default function Compose({ init, onSent, onClose, onDraftSaved }: Props) 
 
   const allTo = withInput(to, toInput);
   const allCc = withInput(cc, ccInput);
-  const recipients = [...allTo, ...allCc];
+  const allBcc = withInput(bcc, bccInput);
+  const recipients = [...allTo, ...allCc, ...allBcc];
   const invalid = recipients.filter((r) => !looksLikeEmail(r));
   const canSend = recipients.length > 0 && invalid.length === 0 && !status;
 
-  const mail = (): Outgoing => ({ to: allTo, cc: allCc, subject, body, inReplyTo: init.inReplyTo ?? null });
+  const mail = (): Outgoing => ({
+    to: allTo,
+    cc: allCc,
+    bcc: allBcc,
+    subject,
+    body,
+    inReplyTo: init.inReplyTo ?? null,
+    attachments: files.map((f) => f.source),
+  });
+
+  const attach = async () => {
+    setError(null);
+    try {
+      const picked = await api.pickFiles();
+      setFiles((f) => [...f, ...picked]);
+    } catch (e) {
+      setError(String((e as Error)?.message ?? e));
+    }
+  };
 
   const send = async () => {
     if (!canSend) return;
@@ -106,6 +130,10 @@ export default function Compose({ init, onSent, onClose, onDraftSaved }: Props) 
     try {
       const uid = await api.saveDraft(mail(), draftUid);
       setDraftUid(uid);
+      // Eski qoralama o'chdi — biriktirmalarni endi yangisidan olamiz (tartibi bir xil)
+      if (uid != null) {
+        setFiles(files.map((f, index) => ({ ...f, source: { kind: "message", folder: "drafts", uid, index } })));
+      }
       setSavedNote(true);
       setTimeout(() => setSavedNote(false), 2000);
       onDraftSaved();
@@ -132,8 +160,15 @@ export default function Compose({ init, onSent, onClose, onDraftSaved }: Props) 
     >
       {init.notice && <p className="note note--warn">{init.notice}</p>}
 
-      <Recipients id="to" label="To" list={to} setList={setTo} input={toInput} setInput={setToInput} autoFocus={!init.to.length} />
-      {hasCc && <Recipients id="cc" label="Cc" list={cc} setList={setCc} input={ccInput} setInput={setCcInput} />}
+      <Recipients id="to" label="To" list={to} setList={setTo} input={toInput} setInput={setToInput} autoFocus={!init.to.length}>
+        {!showCc && <button type="button" className="link" onClick={() => setShowCc(true)}>Cc/Bcc</button>}
+      </Recipients>
+      {showCc && (
+        <>
+          <Recipients id="cc" label="Cc" list={cc} setList={setCc} input={ccInput} setInput={setCcInput} />
+          <Recipients id="bcc" label="Bcc" list={bcc} setList={setBcc} input={bccInput} setInput={setBccInput} />
+        </>
+      )}
 
       <div className="field">
         <label htmlFor="subject">Subject:</label>
@@ -148,12 +183,32 @@ export default function Compose({ init, onSent, onClose, onDraftSaved }: Props) 
         onChange={(e) => setBody(e.target.value)}
       />
 
+      {files.length > 0 && (
+        <div className="attachments">
+          {files.map((f, i) => (
+            <span key={i} className="chip chip--file">
+              {f.name} · {formatSize(f.size)}
+              <button
+                type="button"
+                className="chip__x"
+                aria-label={`Remove ${f.name}`}
+                disabled={!!status}
+                onClick={() => setFiles(files.filter((_, j) => j !== i))}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
       {error && <p className="note note--error" role="alert">{error}</p>}
 
       <div className="actions">
         <button type="submit" className="btn btn--primary btn--lg" disabled={!canSend}>
           {status === "sending" ? "Sending…" : "Send"}
         </button>
+        <button type="button" className="btn" onClick={attach} disabled={!!status}>Attach</button>
         <button type="button" className="btn" onClick={saveDraft} disabled={!!status}>
           {status === "saving" ? "Saving…" : savedNote ? "Saved ✓" : "Save draft"}
         </button>

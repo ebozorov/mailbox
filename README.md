@@ -10,13 +10,13 @@ This is a hobby project, made for our own use and shared with everyone.
 
 - Finds server settings from your email address, or lets you enter them by hand
 - Inbox, Drafts, Sent, Archive and Trash
-- Read, reply, archive, delete, restore, save drafts
+- Read, reply, reply all, forward, archive, delete, restore, save drafts
+- Send and save attachments (up to 25 MB per message), Cc and Bcc
 - Passwords are kept in the system keyring, never in a file
 - Scripts and remote images in HTML mail are blocked
 
-Not there yet: sending or downloading attachments, adding Cc/Bcc, forwarding, search,
-messages older than the latest 50 in a folder, multiple accounts, and Outlook/Hotmail
-sign-in (it needs OAuth).
+Not there yet: search, messages older than the latest 50 in a folder, new mail notifications,
+multiple accounts, and Outlook/Hotmail sign-in (it needs OAuth).
 
 ## Install and run
 

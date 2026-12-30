@@ -74,7 +74,7 @@ async fn full_flow() {
         body: "Birinchi qator\nIkkinchi qator".into(),
         ..Default::default()
     };
-    let built = smtp::build(&me, &out, false).unwrap();
+    let built = smtp::build(&me, &out, &[], false).unwrap();
     smtp::send(&me, "secret", &built).await.expect("send");
     let sent_uid = imap.append(Folder::Sent, &built.raw, "(\\Seen)", &built.message_id).await.unwrap();
     assert!(sent_uid.is_some(), "Sent nusxasining UID'si topilishi kerak");
@@ -102,7 +102,7 @@ async fn full_flow() {
         in_reply_to: full.summary.message_id.clone(),
         ..Default::default()
     };
-    let built = smtp::build(&bob, &reply, false).unwrap();
+    let built = smtp::build(&bob, &reply, &[], false).unwrap();
     smtp::send(&bob, "secret", &built).await.unwrap();
     let r = wait_for(&imap, Folder::Inbox, &format!("Re: {subject}")).await;
 
@@ -119,7 +119,7 @@ async fn full_flow() {
 
     // 7. Qoralama: qabul qiluvchisiz saqlanadi, keyin almashtiriladi
     let draft = Outgoing { subject: "Qoralama".into(), body: "yarim".into(), ..Default::default() };
-    let d = smtp::build(&me, &draft, true).unwrap();
+    let d = smtp::build(&me, &draft, &[], true).unwrap();
     let uid = imap.append(Folder::Drafts, &d.raw, "(\\Draft \\Seen)", &d.message_id).await.unwrap().unwrap();
     let loaded = imap.get(Folder::Drafts, uid).await.unwrap();
     assert_eq!(loaded.text.trim(), "yarim");

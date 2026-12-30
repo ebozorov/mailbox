@@ -6,7 +6,7 @@ import MailList from "./components/MailList";
 import MailView from "./components/MailView";
 import Sidebar from "./components/Sidebar";
 import {
-  FOLDERS, addrFull, type Account, type ComposeInit, type Folder, type FullMessage, type Summary, type View,
+  FOLDERS, addrFull, filesOf, type Account, type Addr, type ComposeInit, type Folder, type FullMessage, type Summary, type View,
 } from "./types";
 
 const POLL_MS = 60_000;
@@ -17,6 +17,33 @@ function quote(m: FullMessage): string {
   const quoted = m.text.trimEnd().split("\n").map((l) => `> ${l}`).join("\n");
   return `\n\nOn ${when}, ${who} wrote:\n${quoted}\n`;
 }
+
+function forwarded(m: FullMessage): string {
+  const list = (l: Addr[]) => l.map(addrFull).join(", ");
+  const head = [
+    `From: ${m.from ? addrFull(m.from) : ""}`,
+    `Date: ${new Date(m.date).toLocaleString()}`,
+    `Subject: ${m.subject}`,
+    `To: ${list(m.to)}`,
+    m.cc.length > 0 && `Cc: ${list(m.cc)}`,
+  ].filter(Boolean);
+  return `\n\n---------- Forwarded message ----------\n${head.join("\n")}\n\n${m.text.trimEnd()}\n`;
+}
+
+/** Javob manzillari: takrorlarsiz va (hammaga javobda) o'zimizsiz */
+function replyRecipients(m: FullMessage, me: string, all: boolean): { to: string[]; cc: string[] } {
+  const sender = m.replyTo.length ? m.replyTo : m.from ? [m.from] : [];
+  if (!all) return { to: sender.map(addrFull), cc: [] };
+  const seen = new Set([me.toLowerCase()]);
+  const pick = (l: Addr[]) =>
+    l.filter((a) => {
+      const key = a.email.toLowerCase();
+      return !seen.has(key) && !!seen.add(key);
+    }).map(addrFull);
+  return { to: pick([...sender, ...m.to]), cc: pick(m.cc) };
+}
+
+const prefixed = (prefix: string, re: RegExp, subject: string) => (re.test(subject) ? subject : `${prefix} ${subject}`);
 
 export default function App() {
   const [account, setAccount] = useState<Account | null | undefined>(undefined);
@@ -92,22 +119,17 @@ export default function App() {
     if (m.folder === "drafts") {
       try {
         const d = await api.get("drafts", m.uid);
-        // Biz saqlay olmaydigan qismlar bo'lsa, asl qoralamani almashtirmaymiz — nusxasini tahrirlaymiz
-        const lost = [
-          d.attachments.length > 0 && "attachments",
-          d.html && "formatting",
-          d.bcc.length > 0 && "Bcc recipients",
-        ].filter(Boolean);
+        // Biz formatlashni (HTML) saqlay olmaymiz: bunday holda asl qoralamani almashtirmaymiz — nusxasini tahrirlaymiz
         compose({
           to: d.to.map(addrFull),
           cc: d.cc.map(addrFull),
+          bcc: d.bcc.map(addrFull),
+          attachments: filesOf(d),
           subject: d.subject,
           body: d.text,
           inReplyTo: d.inReplyTo,
-          draftUid: lost.length ? null : d.uid,
-          notice: lost.length
-            ? `This is a copy without the original's ${lost.join(", ")}. The original stays in Drafts.`
-            : undefined,
+          draftUid: d.html ? null : d.uid,
+          notice: d.html ? "This is a plain text copy. The formatted original stays in Drafts." : undefined,
         });
       } catch (e) {
         setError(String((e as Error)?.message ?? e));
@@ -198,12 +220,24 @@ export default function App() {
               uid={view.uid}
               onLoaded={onLoaded}
               onBack={() => setView({ kind: "list" })}
-              onReply={(m) =>
+              canReplyAll={(m) => {
+                const { to, cc } = replyRecipients(m, account.email, true);
+                return to.length + cc.length > 1;
+              }}
+              onReply={(m, all) =>
                 compose({
-                  to: m.from ? [addrFull(m.from)] : [],
-                  subject: /^re:/i.test(m.subject) ? m.subject : `Re: ${m.subject}`,
+                  ...replyRecipients(m, account.email, all),
+                  subject: prefixed("Re:", /^re:/i, m.subject),
                   body: quote(m),
                   inReplyTo: m.messageId,
+                })
+              }
+              onForward={(m) =>
+                compose({
+                  to: [],
+                  subject: prefixed("Fwd:", /^fwd?:/i, m.subject),
+                  body: forwarded(m),
+                  attachments: filesOf(m),
                 })
               }
               onArchive={(m) => act(m, () => api.move(m.folder, m.uid, "archive"))}

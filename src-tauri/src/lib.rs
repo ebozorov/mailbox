@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use mail_core::app::{NewAccount, Service};
+use mail_core::app::{NewAccount, PickedFile, Service};
 use mail_core::discover::Discovery;
 use mail_core::error::ErrorPayload;
 use mail_core::message::{FullMessage, Summary};
@@ -11,7 +11,8 @@ use mail_core::secrets::Keyring;
 use mail_core::smtp::Outgoing;
 use mail_core::{Account, Folder};
 use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
-use tauri::{Manager, State, Url, Wry};
+use tauri::{AppHandle, Manager, State, Url, WebviewWindow, Wry};
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 use tauri_plugin_opener::OpenerExt;
 
 type Res<T> = Result<T, ErrorPayload>;
@@ -75,6 +76,54 @@ async fn save_draft(svc: State<'_, Service>, mail: Outgoing, draft_uid: Option<u
     svc.save_draft(mail, draft_uid).await.map_err(err)
 }
 
+fn other(e: impl std::fmt::Display) -> ErrorPayload {
+    err(mail_core::Error::Other(e.to_string()))
+}
+
+/// Fayl oynasi foydalanuvchini kutadi — async thread'larni band qilmasligi uchun alohida ishlaydi
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Res<T> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(other)
+}
+
+fn file_dialog(app: &AppHandle, window: &WebviewWindow) -> FileDialogBuilder<Wry> {
+    app.dialog().file().set_parent(window)
+}
+
+/// Fayl tanlash oynasini ochadi. Bekor qilinsa — bo'sh ro'yxat.
+#[tauri::command]
+async fn pick_files(app: AppHandle, window: WebviewWindow, svc: State<'_, Service>) -> Res<Vec<PickedFile>> {
+    let dialog = file_dialog(&app, &window).set_title("Attach files");
+    let paths = blocking(move || dialog.blocking_pick_files()).await?.unwrap_or_default();
+    let mut out = Vec::with_capacity(paths.len());
+    for p in paths {
+        out.push(svc.pick_file(p.into_path().map_err(other)?).await.map_err(err)?);
+    }
+    Ok(out)
+}
+
+/// Biriktirmani foydalanuvchi tanlagan joyga saqlaydi. Bekor qilinsa — `false`.
+#[tauri::command]
+async fn save_attachment(
+    app: AppHandle,
+    window: WebviewWindow,
+    svc: State<'_, Service>,
+    folder: Folder,
+    uid: u32,
+    index: usize,
+) -> Res<bool> {
+    let file = svc.attachment(folder, uid, index).await.map_err(err)?;
+    let mut dialog = file_dialog(&app, &window).set_title("Save attachment").set_file_name(&file.name);
+    if let Ok(dir) = app.path().download_dir() {
+        dialog = dialog.set_directory(dir);
+    }
+    blocking(move || {
+        let Some(path) = dialog.blocking_save_file() else { return Ok(false) };
+        std::fs::write(path.into_path().map_err(other)?, &file.data).map_err(other)?;
+        Ok(true)
+    })
+    .await?
+}
+
 /// Ilovaning o'z sahifasi (yoki xat ko'rsatiladigan `about:srcdoc`) ekanini tekshiradi
 fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
     matches!(url.scheme(), "tauri" | "about")
@@ -105,6 +154,7 @@ fn external_links() -> TauriPlugin<Wry> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(external_links())
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
@@ -124,6 +174,8 @@ pub fn run() {
             delete_message,
             send_message,
             save_draft,
+            pick_files,
+            save_attachment,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

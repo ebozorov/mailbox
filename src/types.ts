@@ -57,25 +57,40 @@ export interface Summary {
 export interface FullMessage extends Summary {
   cc: Addr[];
   bcc: Addr[];
+  replyTo: Addr[];
   inReplyTo: string | null;
   text: string;
   html: string | null;
-  attachments: { name: string; size: number }[];
+  attachments: { index: number; name: string; size: number }[];
+}
+
+export type AttachmentSource =
+  | { kind: "file"; id: number }
+  | { kind: "message"; folder: Folder; uid: number; index: number };
+
+export interface OutgoingFile {
+  name: string;
+  size: number;
+  source: AttachmentSource;
 }
 
 export interface Outgoing {
   to: string[];
   cc?: string[];
+  bcc?: string[];
   subject: string;
   body: string;
   inReplyTo?: string | null;
+  attachments?: AttachmentSource[];
 }
 
 export interface ComposeInit {
   to: string[];
   cc?: string[];
+  bcc?: string[];
   subject: string;
   body: string;
+  attachments?: OutgoingFile[];
   inReplyTo?: string | null;
   draftUid?: number | null;
   /** Muharrir ustida ko'rsatiladigan ogohlantirish */
@@ -100,3 +115,11 @@ export const addrLabel = (a: Addr | null | undefined) => (a ? a.name || a.email 
 // Vergul kabi maxsus belgili ismlar RFC 5322 bo'yicha qo'shtirnoqqa olinadi, aks holda manzil o'qilmaydi
 const quoteName = (n: string) => (/[()<>[\]:;@\\,."]/.test(n) ? `"${n.replace(/(["\\])/g, "\\$1")}"` : n);
 export const addrFull = (a: Addr) => (a.name ? `${quoteName(a.name)} <${a.email}>` : a.email);
+
+/** Xatning biriktirmalarini yangi xatga ulash (serverdagi nusxasidan olinadi) */
+export const filesOf = (m: FullMessage): OutgoingFile[] =>
+  m.attachments.map((a) => ({
+    name: a.name,
+    size: a.size,
+    source: { kind: "message", folder: m.folder, uid: m.uid, index: a.index },
+  }));

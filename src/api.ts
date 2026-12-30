@@ -1,7 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { demoBackend } from "./demo";
 import type {
-  Account, Discovery, Folder, FullMessage, NewAccount, Outgoing, Summary,
+  Account, Discovery, Folder, FullMessage, NewAccount, Outgoing, OutgoingFile, Summary,
 } from "./types";
 
 export class ApiError extends Error {
@@ -23,6 +23,10 @@ export interface Backend {
   remove(folder: Folder, uid: number): Promise<void>;
   send(mail: Outgoing, draftUid?: number | null): Promise<void>;
   saveDraft(mail: Outgoing, draftUid?: number | null): Promise<number | null>;
+  /** Fayl tanlash oynasi; bekor qilinsa bo'sh ro'yxat */
+  pickFiles(): Promise<OutgoingFile[]>;
+  /** Saqlash oynasi; bekor qilinsa false */
+  saveAttachment(folder: Folder, uid: number, index: number): Promise<boolean>;
   openUrl(url: string): Promise<void>;
 }
 
@@ -48,6 +52,11 @@ const tauriBackend: Backend = {
   remove: (folder, uid) => call("delete_message", { folder, uid }),
   send: (mail, draftUid) => call("send_message", { mail, draftUid: draftUid ?? null }),
   saveDraft: (mail, draftUid) => call("save_draft", { mail, draftUid: draftUid ?? null }),
+  pickFiles: async () => {
+    const files = await call<{ id: number; name: string; size: number }[]>("pick_files");
+    return files.map(({ id, name, size }) => ({ name, size, source: { kind: "file", id } }));
+  },
+  saveAttachment: (folder, uid, index) => call("save_attachment", { folder, uid, index }),
   openUrl: async (url) => {
     const { openUrl } = await import("@tauri-apps/plugin-opener");
     await openUrl(url);

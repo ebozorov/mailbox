@@ -228,6 +228,8 @@ nav { display: flex; flex-direction: column; }
 }
 .chip--bad { background: color-mix(in srgb, var(--danger) 30%, transparent); }
 .chip--file { font-size: 20px; padding: 2px 12px; }
+button.chip--file { border: none; cursor: pointer; }
+button.chip--file:hover { background: color-mix(in srgb, var(--chip) 70%, var(--primary)); }
 .chip__x {
   padding: 0;
   border: none;
