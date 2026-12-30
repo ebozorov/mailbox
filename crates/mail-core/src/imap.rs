@@ -36,6 +36,8 @@ pub struct Conn {
     session: Session,
     folders: HashMap<Folder, String>,
     can_move: bool,
+    /// UIDPLUS (RFC 4315): bitta xatni o'chirish mumkin
+    can_uid_expunge: bool,
 }
 
 impl ImapClient {
@@ -187,6 +189,10 @@ fn is_seen(f: &Fetch) -> bool {
     f.flags().any(|fl| matches!(fl, Flag::Seen))
 }
 
+fn is_deleted(f: &Fetch) -> bool {
+    f.flags().any(|fl| matches!(fl, Flag::Deleted))
+}
+
 fn internal_date(f: &Fetch) -> Option<String> {
     f.internal_date().map(|d| d.to_rfc3339())
 }
@@ -247,6 +253,7 @@ impl Conn {
 
         let caps = session.capabilities().await?;
         let can_move = caps.has_str("MOVE");
+        let can_uid_expunge = caps.has_str("UIDPLUS");
 
         let names: Vec<_> = session.list(Some(""), Some("*")).await?.try_collect().await?;
         let owned: Vec<(String, Vec<NameAttribute<'_>>)> =
@@ -254,7 +261,7 @@ impl Conn {
         let mut folders = resolve_folders(&owned);
         folders.entry(Folder::Inbox).or_insert_with(|| "INBOX".into());
 
-        Ok(Conn { session, folders, can_move })
+        Ok(Conn { session, folders, can_move, can_uid_expunge })
     }
 
     fn name(&self, folder: Folder) -> Option<String> {
@@ -292,6 +299,7 @@ impl Conn {
 
         let mut out: Vec<Summary> = fetches
             .iter()
+            .filter(|f| !is_deleted(f))
             .filter_map(|f| {
                 let uid = f.uid?;
                 Some(message::summary(f.header().unwrap_or_default(), uid, folder, is_seen(f), internal_date(f)))
@@ -345,8 +353,7 @@ impl Conn {
         } else {
             // MOVE yo'q eski serverlar: COPY + \Deleted + EXPUNGE
             self.session.uid_copy(uid.to_string(), &target_name).await?;
-            self.store(uid, "+FLAGS.SILENT (\\Deleted)").await?;
-            let _: Vec<_> = self.session.expunge().await?.try_collect().await?;
+            self.expunge_selected(uid).await?;
         }
         Ok(())
     }
@@ -355,8 +362,20 @@ impl Conn {
         if self.select(folder).await?.is_none() {
             return Err(Error::NotFound);
         }
+        self.expunge_selected(uid).await
+    }
+
+    /// Ochiq papkadan faqat shu xatni o'chiradi. Oddiy EXPUNGE papkadagi barcha \Deleted
+    /// xatlarni (masalan, boshqa klient belgilaganlarini ham) yo'q qiladi, shuning uchun
+    /// UIDPLUS bo'lmasa uni faqat boshqa belgilangan xat yo'qligida ishlatamiz.
+    /// Aks holda xat \Deleted holida qoladi va `list` uni ko'rsatmaydi.
+    async fn expunge_selected(&mut self, uid: u32) -> Result<()> {
         self.store(uid, "+FLAGS.SILENT (\\Deleted)").await?;
-        let _: Vec<_> = self.session.expunge().await?.try_collect().await?;
+        if self.can_uid_expunge {
+            let _: Vec<_> = self.session.uid_expunge(uid.to_string()).await?.try_collect().await?;
+        } else if self.session.uid_search("DELETED").await?.iter().all(|u| *u == uid) {
+            let _: Vec<_> = self.session.expunge().await?.try_collect().await?;
+        }
         Ok(())
     }
 
@@ -382,6 +401,58 @@ mod tests {
         assert_eq!(seq_range(10, 50).as_deref(), Some("1:10"));
         assert_eq!(seq_range(120, 50).as_deref(), Some("71:120"));
         assert_eq!(seq_range(50, 50).as_deref(), Some("1:50"));
+    }
+
+    /// Boshqa klient \Deleted qilib qo'ygan xat bizning o'chirishimizdan omon qolishi kerak —
+    /// UIDPLUS bilan ham, usiz ham (GreenMail kerak, tests/greenmail.rs ga qarang).
+    #[tokio::test]
+    async fn expunge_spares_other_deleted_messages() {
+        if std::env::var("GREENMAIL").is_err() {
+            return;
+        }
+        let server = |port| Server::new("127.0.0.1", port, Security::Plain);
+        let account = Account {
+            email: "expunge@example.org".into(),
+            name: String::new(),
+            username: "expunge@example.org".into(),
+            imap: server(3143),
+            smtp: server(3025),
+            save_sent_copy: true,
+        };
+        let mut c = Conn::open(&account, "secret").await.unwrap();
+        assert!(c.can_uid_expunge, "GreenMail UIDPLUS'ni qo'llaydi");
+
+        for uidplus in [true, false] {
+            c.can_uid_expunge = uidplus;
+            c.can_move = uidplus;
+            let mut uids = vec![];
+            for n in 0..3 {
+                let id = format!("{uidplus}-{n}-{}@example.org", std::process::id());
+                let raw = format!("From: a@example.org\r\nSubject: x\r\nMessage-ID: <{id}>\r\n\r\nx\r\n");
+                uids.push(c.append(Folder::Drafts, raw.as_bytes(), "()", &id).await.unwrap().unwrap());
+            }
+            let (other, ours, moved) = (uids[0], uids[1], uids[2]);
+            c.store(other, "+FLAGS.SILENT (\\Deleted)").await.unwrap();
+            c.expunge_uid(Folder::Drafts, ours).await.unwrap();
+            c.move_to(Folder::Drafts, moved, Folder::Trash).await.unwrap();
+
+            let listed: Vec<u32> = c.list(Folder::Drafts, 50).await.unwrap().iter().map(|m| m.uid).collect();
+            assert!(uids.iter().all(|u| !listed.contains(u)), "o'chirilganlar ro'yxatda ko'rinmaydi");
+            let left = c.session.uid_search("ALL").await.unwrap();
+            assert!(left.contains(&other), "boshqa xat serverda qolishi kerak (uidplus={uidplus})");
+            if uidplus {
+                assert!(!left.contains(&ours));
+            }
+
+            // Boshqa belgilangan xat bo'lmasa, UIDPLUS'siz ham haqiqatan o'chadi
+            for u in uids {
+                c.store(u, "-FLAGS.SILENT (\\Deleted)").await.unwrap();
+            }
+            for u in c.session.uid_search("ALL").await.unwrap() {
+                c.expunge_uid(Folder::Drafts, u).await.unwrap();
+            }
+            assert!(c.session.uid_search("ALL").await.unwrap().is_empty());
+        }
     }
 
     #[test]

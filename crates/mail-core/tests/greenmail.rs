@@ -3,7 +3,7 @@
 //! Ishga tushirish:
 //!   docker run -d --rm --name mc-greenmail -p 3025:3025 -p 3143:3143 \
 //!     -e GREENMAIL_OPTS='-Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 \
-//!       -Dgreenmail.users=me:secret@example.org,bob:secret@example.org -Dgreenmail.users.login=email' \
+//!       -Dgreenmail.users=me:secret@example.org,bob:secret@example.org,expunge:secret@example.org -Dgreenmail.users.login=email' \
 //!     greenmail/standalone:2.1.2
 //!   GREENMAIL=1 cargo test --test greenmail -- --nocapture
 

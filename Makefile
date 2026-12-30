@@ -10,7 +10,7 @@
 
 SHELL := /bin/bash
 GREENMAIL_OPTS := -Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 \
-	-Dgreenmail.users=me:secret@example.org,bob:secret@example.org -Dgreenmail.users.login=email
+	-Dgreenmail.users=me:secret@example.org,bob:secret@example.org,expunge:secret@example.org -Dgreenmail.users.login=email
 
 .PHONY: run web desktop build deps clean test test-all greenmail-up greenmail-down
 

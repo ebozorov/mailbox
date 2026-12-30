@@ -40,7 +40,7 @@ jobs:
         env:
           GREENMAIL_OPTS: >-
             -Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0
-            -Dgreenmail.users=me:secret@example.org,bob:secret@example.org
+            -Dgreenmail.users=me:secret@example.org,bob:secret@example.org,expunge:secret@example.org
             -Dgreenmail.users.login=email
     steps:
       - uses: actions/checkout@v5
