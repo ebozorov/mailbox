@@ -2486,12 +2486,14 @@ name = "mail-core"
 version = "0.1.0"
 dependencies = [
  "async-imap",
+ "base64 0.23.1",
  "chrono",
  "futures",
  "keyring",
  "lettre",
  "mail-parser",
  "mime_guess",
+ "percent-encoding",
  "reqwest",
  "roxmltree",
  "rustls-platform-verifier",

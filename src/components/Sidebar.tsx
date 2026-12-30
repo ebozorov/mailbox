@@ -13,7 +13,7 @@ interface Props {
 export default function Sidebar({ active, unread, email, demo, onSelect, onCompose, onSignOut }: Props) {
   return (
     <aside className="sidebar">
-      <div className="brand">
+      <div className="brand" data-tauri-drag-region="deep">
         <img src="/icon.svg" alt="" />
         <span>Mailbox</span>
         {demo && <span className="tag">demo</span>}

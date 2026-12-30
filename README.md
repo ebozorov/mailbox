@@ -13,7 +13,7 @@ This is a hobby project, made for our own use and shared with everyone.
 - Read, reply, reply all, forward, archive, delete, restore, save drafts
 - Send and save attachments (up to 25 MB per message), Cc and Bcc
 - Passwords are kept in the system keyring, never in a file
-- Scripts and remote images in HTML mail are blocked
+- Scripts in HTML mail are blocked; remote images load only when you allow them
 
 Not there yet: search, messages older than the latest 50 in a folder, new mail notifications,
 multiple accounts, and Outlook/Hotmail sign-in (it needs OAuth).

@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [
-      { "title": "Mailbox", "width": 1000, "height": 640, "minWidth": 640, "minHeight": 420 }
+      { "title": "Mailbox", "width": 1000, "height": 640, "minWidth": 640, "minHeight": 420, "decorations": false }
     ],
     "security": { "csp": null }
   },

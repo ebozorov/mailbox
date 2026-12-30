@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { formatDate, formatSize } from "../format";
 import { addrFull, addrLabel, type Folder, type FullMessage } from "../types";
+import { usePref } from "../usePref";
 
 interface Props {
   folder: Folder;
   uid: number;
+  /** Yonma-yon ko'rinishda panel sarlavhasi papkaniki, mavzu shu yerda chiqadi */
+  showSubject: boolean;
   onLoaded: (m: FullMessage) => void;
   onBack: () => void;
   canReplyAll: (m: FullMessage) => boolean;
@@ -17,14 +20,18 @@ interface Props {
   onMarkUnread: (m: FullMessage) => void;
 }
 
-// Skriptlar, tashqi rasmlar (kuzatuv piksellari), shriftlar va so'rovlar bloklanadi
-const CSP =
-  "default-src 'none'; img-src data: cid:; style-src 'unsafe-inline'; font-src data:; form-action 'none'";
+// Skriptlar, shriftlar va so'rovlar doim bloklanadi. Tashqi rasmlar (kuzatuv piksellari
+// bo'lishi mumkin) faqat foydalanuvchi ruxsat bersa yuklanadi
+const csp = (images: boolean) =>
+  `default-src 'none'; img-src data:${images ? " https: http:" : ""}; style-src 'unsafe-inline'; font-src data:; form-action 'none'`;
 
-function HtmlBody({ html }: { html: string }) {
+const REMOTE_IMAGE = /(?:src|srcset|background)\s*=\s*["']?\s*https?:|url\(\s*(?:["']|&quot;|&#39;)?\s*https?:/i;
+
+function HtmlBody({ html, images }: { html: string; images: boolean }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const doc = `<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="${CSP}">
+<meta http-equiv="Content-Security-Policy" content="${csp(images)}">
+<meta name="referrer" content="no-referrer">
 <style>body{margin:16px;font:15px/1.5 system-ui,sans-serif;color:#222;background:#fff;word-wrap:break-word}img{max-width:100%;height:auto}</style>
 </head><body>${html}</body></html>`;
 
@@ -53,6 +60,8 @@ export default function MailView(p: Props) {
   const [mode, setMode] = useState<"html" | "text">("html");
   const [saving, setSaving] = useState<number | null>(null);
   const [saveNote, setSaveNote] = useState<{ error: boolean; text: string } | null>(null);
+  const [imagePref, setImagePref] = usePref("remote-images", ["ask", "always"], "ask");
+  const [showOnce, setShowOnce] = useState(false);
   const { onLoaded } = p;
 
   useEffect(() => {
@@ -95,8 +104,12 @@ export default function MailView(p: Props) {
   }
   if (!mail) return <p className="empty">Loading…</p>;
 
+  const images = showOnce || imagePref === "always";
+  const remote = mode === "html" && !!mail.html && REMOTE_IMAGE.test(mail.html);
+
   return (
     <article className="mail-view">
+      {p.showSubject && <h2 className="mail-view__subject">{mail.subject || "(no subject)"}</h2>}
       <div className="field">
         <label>From:</label>
         {mail.from && <span className="chip" title={mail.from.email}>{addrLabel(mail.from)}</span>}
@@ -111,8 +124,16 @@ export default function MailView(p: Props) {
         {mail.bcc.map((t) => <span key={t.email} className="chip" title={addrFull(t)}>{addrLabel(t)}</span>)}
       </div>
 
+      {remote && !images && (
+        <div className="image-bar" role="status">
+          <span>Remote images are blocked. The sender can see when you load them.</span>
+          <button className="btn" onClick={() => setShowOnce(true)}>Show images</button>
+          <button className="btn btn--ghost" onClick={() => setImagePref("always")}>Always show</button>
+        </div>
+      )}
+
       {mail.html && mode === "html" ? (
-        <HtmlBody html={mail.html} />
+        <HtmlBody html={mail.html} images={images} />
       ) : (
         <div className="mail-view__body">{mail.text}</div>
       )}
@@ -155,7 +176,12 @@ export default function MailView(p: Props) {
             {mode === "html" ? "Plain text" : "Formatted"}
           </button>
         )}
-        <button className="btn btn--ghost push-right" onClick={p.onBack}>Back</button>
+        {remote && images && (
+          <button className="btn btn--ghost" onClick={() => { setShowOnce(false); setImagePref("ask"); }}>
+            Block images
+          </button>
+        )}
+        <button className="btn btn--ghost push-right" onClick={p.onBack}>{p.showSubject ? "Close" : "Back"}</button>
       </div>
     </article>
   );

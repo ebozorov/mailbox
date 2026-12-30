@@ -3,13 +3,15 @@ import { addrLabel, type Summary } from "../types";
 
 interface Props {
   mails: Summary[] | undefined;
+  /** Yonma-yon ko'rinishda ochiq turgan xat */
+  selected: number | null;
   loading: boolean;
   error: string | null;
   onOpen: (m: Summary) => void;
   onRetry: () => void;
 }
 
-export default function MailList({ mails, loading, error, onOpen, onRetry }: Props) {
+export default function MailList({ mails, selected, loading, error, onOpen, onRetry }: Props) {
   if (error && !mails?.length) {
     return (
       <div className="empty">
@@ -28,7 +30,11 @@ export default function MailList({ mails, loading, error, onOpen, onRetry }: Pro
         const who = outgoing ? `To: ${m.to.map(addrLabel).join(", ") || "—"}` : addrLabel(m.from) || "(unknown)";
         return (
           <li key={m.uid}>
-            <button className={"mail-row" + (m.seen ? "" : " is-unread")} onClick={() => onOpen(m)}>
+            <button
+              className={"mail-row" + (m.seen ? "" : " is-unread") + (m.uid === selected ? " is-selected" : "")}
+              aria-current={m.uid === selected || undefined}
+              onClick={() => onOpen(m)}
+            >
               <span className="mail-row__who">{who}</span>
               <span className="mail-row__subject">{m.subject || "(no subject)"}</span>
               <span className="mail-row__date">{formatDate(m.date)}</span>

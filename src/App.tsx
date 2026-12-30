@@ -2,12 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import AccountSetup from "./components/AccountSetup";
 import Compose from "./components/Compose";
+import Icon from "./components/Icon";
 import MailList from "./components/MailList";
 import MailView from "./components/MailView";
+import PanelHeader from "./components/PanelHeader";
 import Sidebar from "./components/Sidebar";
 import {
   FOLDERS, addrFull, filesOf, type Account, type Addr, type ComposeInit, type Folder, type FullMessage, type Summary, type View,
 } from "./types";
+import { usePref } from "./usePref";
 
 const POLL_MS = 60_000;
 
@@ -52,7 +55,14 @@ export default function App() {
   const [lists, setLists] = useState<Partial<Record<Folder, Summary[]>>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sidebar, setSidebar] = usePref("sidebar", ["open", "closed"], "open");
+  // split — ro'yxat va xat yonma-yon, full — xat butun panelda ochiladi
+  const [layout, setLayout] = usePref("layout", ["split", "full"], "split");
   const reqId = useRef(0);
+
+  const sidebarOpen = sidebar === "open";
+  const split = layout === "split";
+  const listVisible = view.kind === "list" || (split && view.kind === "read");
 
   useEffect(() => {
     api.getAccount().then(setAccount).catch(() => setAccount(null));
@@ -83,10 +93,10 @@ export default function App() {
     const t = setInterval(() => {
       if (document.hidden) return;
       refresh("inbox");
-      if (folder !== "inbox" && view.kind === "list") refresh(folder);
+      if (folder !== "inbox" && listVisible) refresh(folder);
     }, POLL_MS);
     return () => clearInterval(t);
-  }, [account, folder, view.kind, refresh]);
+  }, [account, folder, listVisible, refresh]);
 
   // Inbox o'qilmaganlar soni sidebar'da kerak — boshqa papkada bo'lsak ham yuklab qo'yamiz
   useEffect(() => {
@@ -105,7 +115,13 @@ export default function App() {
     setLists((l) => ({ ...l, [m.folder]: l[m.folder]?.map((x) => (x.uid === m.uid ? { ...x, seen: true } : x)) }));
   }, []);
 
-  if (account === undefined) return <div className="app app--loading" />;
+  if (account === undefined) {
+    return (
+      <div className="app app--no-sidebar">
+        <main className="panel"><PanelHeader title="Mailbox" /></main>
+      </div>
+    );
+  }
   if (account === null) return <AccountSetup onDone={setAccount} />;
 
   const openFolder = (f: Folder) => {
@@ -114,6 +130,8 @@ export default function App() {
   };
 
   const compose = (init: ComposeInit) => setView({ kind: "compose", init });
+
+  const composeNew = () => compose({ to: [], subject: "", body: "" });
 
   const openMail = async (m: Summary) => {
     if (m.folder === "drafts") {
@@ -166,95 +184,72 @@ export default function App() {
   const title =
     view.kind === "compose"
       ? view.init.draftUid != null ? "Draft" : "New message"
-      : view.kind === "read"
+      : view.kind === "read" && !split
         ? current?.subject || "(no subject)"
         : folderLabel;
+  const sidebarLabel = sidebarOpen ? "Hide sidebar" : "Show sidebar";
+  const layoutLabel = split ? "Open messages in full view" : "Show list and message side by side";
 
   return (
-    <div className="app">
-      <Sidebar
-        active={view.kind === "compose" ? null : folder}
-        unread={unread}
-        email={account.email}
-        demo={api.demo}
-        onSelect={openFolder}
-        onCompose={() => compose({ to: [], subject: "", body: "" })}
-        onSignOut={signOut}
-      />
+    <div className={"app" + (sidebarOpen ? "" : " app--no-sidebar")}>
+      {sidebarOpen && (
+        <Sidebar
+          active={view.kind === "compose" ? null : folder}
+          unread={unread}
+          email={account.email}
+          demo={api.demo}
+          onSelect={openFolder}
+          onCompose={composeNew}
+          onSignOut={signOut}
+        />
+      )}
 
       <main className="panel">
-        <header className="panel__header">
-          <h1>{title}</h1>
-          {view.kind === "list" ? (
+        <PanelHeader
+          title={title}
+          left={
+            <>
+              <button
+                className="icon-btn"
+                onClick={() => setSidebar(sidebarOpen ? "closed" : "open")}
+                aria-expanded={sidebarOpen}
+                aria-label={sidebarLabel}
+                title={sidebarLabel}
+              >
+                <Icon name="sidebar" />
+              </button>
+              {!sidebarOpen && view.kind !== "compose" && (
+                <button className="icon-btn" onClick={composeNew} aria-label="New message" title="New message">
+                  <Icon name="compose" />
+                </button>
+              )}
+            </>
+          }
+        >
+          {listVisible && (
             <button
-              className={"refresh" + (loading ? " is-spinning" : "")}
+              className={"icon-btn refresh" + (loading ? " is-spinning" : "")}
               onClick={() => refresh(folder)}
               aria-label="Refresh"
               title="Refresh"
             >
               ↻
             </button>
-          ) : (
-            <div className="dots" aria-hidden><span /><span /></div>
           )}
-        </header>
-
-        <div className="panel__body">
-          {view.kind === "list" && (
-            <>
-              {error && lists[folder]?.length ? <p className="note note--error">{error}</p> : null}
-              <MailList
-                mails={lists[folder]}
-                loading={loading}
-                error={error}
-                onOpen={openMail}
-                onRetry={() => refresh(folder)}
-              />
-            </>
+          {view.kind !== "compose" && (
+            <button
+              className="icon-btn"
+              onClick={() => setLayout(split ? "full" : "split")}
+              aria-label={layoutLabel}
+              title={layoutLabel}
+            >
+              <Icon name={split ? "full" : "split"} />
+            </button>
           )}
+        </PanelHeader>
 
-          {view.kind === "read" && (
-            <MailView
-              key={`${view.folder}:${view.uid}`}
-              folder={view.folder}
-              uid={view.uid}
-              onLoaded={onLoaded}
-              onBack={() => setView({ kind: "list" })}
-              canReplyAll={(m) => {
-                const { to, cc } = replyRecipients(m, account.email, true);
-                return to.length + cc.length > 1;
-              }}
-              onReply={(m, all) =>
-                compose({
-                  ...replyRecipients(m, account.email, all),
-                  subject: prefixed("Re:", /^re:/i, m.subject),
-                  body: quote(m),
-                  inReplyTo: m.messageId,
-                })
-              }
-              onForward={(m) =>
-                compose({
-                  to: [],
-                  subject: prefixed("Fwd:", /^fwd?:/i, m.subject),
-                  body: forwarded(m),
-                  attachments: filesOf(m),
-                })
-              }
-              onArchive={(m) => act(m, () => api.move(m.folder, m.uid, "archive"))}
-              onRestore={(m) => act(m, () => api.move(m.folder, m.uid, "inbox"))}
-              onDelete={(m) => {
-                if (m.folder === "trash" && !confirm("Delete this message forever?")) return;
-                act(m, () => api.remove(m.folder, m.uid));
-              }}
-              onMarkUnread={(m) => {
-                patchItem(m.folder, m.uid, { seen: false });
-                setView({ kind: "list" });
-                api.setSeen(m.folder, m.uid, false).catch((e) => setError(String(e?.message ?? e)));
-              }}
-            />
-          )}
-
-          {view.kind === "compose" && (
+        {view.kind === "compose" ? (
+          <div className="panel__body">
             <Compose
               init={view.init}
               onSent={() => {
@@ -265,8 +260,71 @@ export default function App() {
               onDraftSaved={() => refresh("drafts")}
               onClose={() => setView({ kind: "list" })}
             />
-          )}
-        </div>
+          </div>
+        ) : (
+          <div className={"panes" + (split ? " is-split" : "") + (view.kind === "read" ? " is-reading" : "")}>
+            {listVisible && (
+              <section className="pane pane--list" aria-label={folderLabel}>
+                {error && lists[folder]?.length ? <p className="note note--error">{error}</p> : null}
+                <MailList
+                  mails={lists[folder]}
+                  selected={view.kind === "read" ? view.uid : null}
+                  loading={loading}
+                  error={error}
+                  onOpen={openMail}
+                  onRetry={() => refresh(folder)}
+                />
+              </section>
+            )}
+            {(split || view.kind === "read") && (
+              <section className="pane pane--read" aria-label="Message">
+                {view.kind === "read" ? (
+                  <MailView
+                    key={`${view.folder}:${view.uid}`}
+                    folder={view.folder}
+                    uid={view.uid}
+                    showSubject={split}
+                    onLoaded={onLoaded}
+                    onBack={() => setView({ kind: "list" })}
+                    canReplyAll={(m) => {
+                      const { to, cc } = replyRecipients(m, account.email, true);
+                      return to.length + cc.length > 1;
+                    }}
+                    onReply={(m, all) =>
+                      compose({
+                        ...replyRecipients(m, account.email, all),
+                        subject: prefixed("Re:", /^re:/i, m.subject),
+                        body: quote(m),
+                        inReplyTo: m.messageId,
+                      })
+                    }
+                    onForward={(m) =>
+                      compose({
+                        to: [],
+                        subject: prefixed("Fwd:", /^fwd?:/i, m.subject),
+                        body: forwarded(m),
+                        attachments: filesOf(m),
+                      })
+                    }
+                    onArchive={(m) => act(m, () => api.move(m.folder, m.uid, "archive"))}
+                    onRestore={(m) => act(m, () => api.move(m.folder, m.uid, "inbox"))}
+                    onDelete={(m) => {
+                      if (m.folder === "trash" && !confirm("Delete this message forever?")) return;
+                      act(m, () => api.remove(m.folder, m.uid));
+                    }}
+                    onMarkUnread={(m) => {
+                      patchItem(m.folder, m.uid, { seen: false });
+                      setView({ kind: "list" });
+                      api.setSeen(m.folder, m.uid, false).catch((e) => setError(String(e?.message ?? e)));
+                    }}
+                  />
+                ) : (
+                  <p className="empty">Select a message to read</p>
+                )}
+              </section>
+            )}
+          </div>
+        )}
       </main>
     </div>
   );

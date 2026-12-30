@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { api, ApiError } from "../api";
+import PanelHeader from "./PanelHeader";
 import type { Account, Discovery, Security, Server } from "../types";
 
 interface Props {
@@ -102,7 +103,7 @@ export default function AccountSetup({ onDone }: Props) {
   return (
     <div className="app">
       <aside className="sidebar">
-        <div className="brand">
+        <div className="brand" data-tauri-drag-region="deep">
           <img src="/icon.svg" alt="" />
           <span>Mailbox</span>
         </div>
@@ -112,10 +113,7 @@ export default function AccountSetup({ onDone }: Props) {
       </aside>
 
       <main className="panel">
-        <header className="panel__header">
-          <h1>Add account</h1>
-          <div className="dots" aria-hidden><span /><span /></div>
-        </header>
+        <PanelHeader title="Add account" />
 
         <form className="panel__body setup" onSubmit={submit}>
           <div className="field">

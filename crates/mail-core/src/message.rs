@@ -1,7 +1,9 @@
 //! Xom RFC 5322 xatni UI uchun tuzilmaga aylantirish (mail-parser yordamida).
 
+use base64::{engine::general_purpose::STANDARD, Engine};
 use mail_parser::decoders::{base64::base64_decode, quoted_printable::quoted_printable_decode};
 use mail_parser::{Address, Encoding, Message, MessageParser, MessagePart, MimeHeaders, PartType};
+use percent_encoding::percent_decode_str;
 use serde::Serialize;
 
 use crate::config::Folder;
@@ -126,7 +128,7 @@ pub fn full(raw: &[u8], uid: u32, folder: Folder, seen: bool, fallback_date: Opt
         reply_to: addrs(m.reply_to()),
         in_reply_to: m.in_reply_to().as_text().map(str::to_string),
         text: m.body_text(0).map(|t| t.replace("\r\n", "\n")).unwrap_or_default(),
-        html: if has_html { m.body_html(0).map(|h| h.into_owned()) } else { None },
+        html: if has_html { m.body_html(0).map(|h| inline_images(&m, &h)) } else { None },
         attachments: m
             .attachments()
             .enumerate()
@@ -134,6 +136,51 @@ pub fn full(raw: &[u8], uid: u32, folder: Folder, seen: bool, fallback_date: Opt
             .collect(),
         summary: summary_part,
     }
+}
+
+/// Bitta rasmga ko'p marta havola qilib xotirani to'ldirib bo'lmasligi uchun chegara
+const MAX_INLINED: usize = 40 * 1024 * 1024;
+
+fn image_mime(p: &MessagePart) -> Option<String> {
+    let ct = p.content_type();
+    if let Some(sub) = ct.filter(|c| c.ctype().eq_ignore_ascii_case("image")).and_then(|c| c.subtype()) {
+        // Qiymat HTML atributiga tushadi
+        let safe = sub.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b));
+        return safe.then(|| format!("image/{}", sub.to_ascii_lowercase()));
+    }
+    // Ba'zi dasturlar rasmni application/octet-stream deb yuboradi — nomiga qaraymiz
+    let guess = mime_guess::from_path(p.attachment_name()?).first()?;
+    (guess.type_() == "image").then(|| guess.essence_str().to_string())
+}
+
+/// `cid:` havolalarini xat ichidagi rasmlarning o'zi (data: URL) bilan almashtiradi
+fn inline_images(m: &Message, html: &str) -> String {
+    // ASCII kichik harflarga o'tkazish bayt o'rinlarini o'zgartirmaydi
+    let lower = html.to_ascii_lowercase();
+    let mut out = String::with_capacity(html.len());
+    let mut pos = 0;
+    let mut inlined = 0;
+    while let Some(found) = lower[pos..].find("cid:") {
+        let start = pos + found;
+        let id_start = start + 4;
+        let id_end = html[id_start..]
+            .find(|c: char| c.is_whitespace() || "\"'()<>".contains(c))
+            .map_or(html.len(), |n| id_start + n);
+        out.push_str(&html[pos..start]);
+        let id = percent_decode_str(&html[id_start..id_end]).decode_utf8_lossy();
+        let part = m.parts.iter().find(|p| p.content_id().is_some_and(|c| c.trim_matches(['<', '>']) == id));
+        match part.and_then(|p| Some((image_mime(p)?, p.contents()))) {
+            Some((mime, data)) if inlined + data.len() <= MAX_INLINED => {
+                inlined += data.len();
+                out.push_str(&format!("data:{mime};base64,"));
+                STANDARD.encode_string(data, &mut out);
+            }
+            _ => out.push_str(&html[start..id_end]),
+        }
+        pos = id_end;
+    }
+    out.push_str(&html[pos..]);
+    out
 }
 
 /// Nom xatdan keladi, unga ishonib bo'lmaydi: yo'l qismlari va boshqaruv belgilari olib tashlanadi
@@ -232,6 +279,21 @@ Content-Disposition: attachment; filename=\"../../.bashrc\"\r\n\r\nz/Do4uXyCg==\
         assert_eq!(a.data, b"\xcf\xf0\xe8\xe2\xe5\xf2\n");
         assert_eq!(a.mime, "text/plain");
         assert!(attachment(raw, 1).is_none());
+    }
+
+    #[test]
+    fn inlines_cid_images() {
+        let raw = b"From: a@b.c\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=\"b\"\r\n\r\n\
+--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+<p>\xc4\xb0</p><img src=\"cid:img1%40x\"><img src='CID:img10@x'><img src=\"cid:none\"><img src=\"cid:doc@x\">\r\n\
+--b\r\nContent-Type: image/png\r\nContent-ID: <img1@x>\r\nContent-Transfer-Encoding: base64\r\n\r\nAQID\r\n\
+--b\r\nContent-Type: application/octet-stream; name=\"a.gif\"\r\nContent-ID: <img10@x>\r\n\
+Content-Transfer-Encoding: base64\r\n\r\nBAUG\r\n\
+--b\r\nContent-Type: application/pdf\r\nContent-ID: <doc@x>\r\nContent-Transfer-Encoding: base64\r\n\r\nAQID\r\n--b--\r\n";
+        let html = full(raw, 1, Folder::Inbox, true, None).html.unwrap();
+        assert!(html.contains("<img src=\"data:image/png;base64,AQID\">"), "{html}");
+        assert!(html.contains("<img src='data:image/gif;base64,BAUG'>"), "{html}");
+        assert!(html.contains("\"cid:none\"") && html.contains("\"cid:doc@x\""), "{html}");
     }
 
     #[test]
