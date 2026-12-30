@@ -4,9 +4,13 @@
 use std::time::Duration;
 
 use serde::Serialize;
+use tokio::net::TcpStream;
+use tokio::time::timeout;
 
 use crate::config::{Security, Server};
 use crate::{Error, Result};
+
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -68,20 +72,49 @@ pub async fn discover(email: &str) -> Result<Discovery> {
     ];
     for (source, url) in sources {
         if let Some(xml) = fetch_text(&http, &url).await {
-            if let Some((imap, smtp, username)) = parse_autoconfig(&xml, email, &local, &domain) {
+            let Some(Autoconfig { incoming, smtp, username }) = parse_autoconfig(&xml, email, &local, &domain) else {
+                continue;
+            };
+            let imap = match incoming {
+                Incoming::Imap(server) => Some(server),
+                // cPanel ko'pincha faqat POP3'ni e'lon qiladi, IMAP esa o'sha hostda ishlab turadi
+                Incoming::Pop3Host(host) => first_open(&imap_candidates(Some(host), &domain)).await,
+            };
+            if let Some(imap) = imap {
                 return Ok(Discovery { imap, smtp, username, save_sent_copy: true, source, hint: None });
             }
         }
     }
 
+    let imap_hosts = imap_candidates(None, &domain);
+    let smtp_hosts = ["smtp", "mail"].map(|p| Server::new(format!("{p}.{domain}"), 465, Security::Tls));
+    let (imap, smtp) = tokio::join!(first_open(&imap_hosts), first_open(&smtp_hosts));
     Ok(Discovery {
-        imap: Server::new(format!("imap.{domain}"), 993, Security::Tls),
-        smtp: Server::new(format!("smtp.{domain}"), 465, Security::Tls),
+        imap: imap.unwrap_or_else(|| imap_hosts[0].clone()),
+        smtp: smtp.unwrap_or_else(|| smtp_hosts[0].clone()),
         username: email.to_string(),
         save_sent_copy: true,
         source: Source::Guess,
         hint: None,
     })
+}
+
+/// IMAP bo'lishi mumkin bo'lgan serverlar, ustunlik tartibida
+fn imap_candidates(pop3_host: Option<String>, domain: &str) -> Vec<Server> {
+    pop3_host
+        .into_iter()
+        .chain([format!("imap.{domain}"), format!("mail.{domain}")])
+        .map(|host| Server::new(host, 993, Security::Tls))
+        .collect()
+}
+
+/// Ro'yxatdagi ulanish qabul qiladigan birinchi server
+async fn first_open(servers: &[Server]) -> Option<Server> {
+    let probes = servers.iter().map(|s| async move {
+        matches!(timeout(PROBE_TIMEOUT, TcpStream::connect((s.host.as_str(), s.port))).await, Ok(Ok(_)))
+    });
+    let open = futures::future::join_all(probes).await;
+    servers.iter().zip(open).find(|(_, ok)| *ok).map(|(s, _)| s.clone())
 }
 
 async fn fetch_text(http: &reqwest::Client, url: &str) -> Option<String> {
@@ -144,9 +177,23 @@ pub fn known(domain: &str, email: &str) -> Option<Discovery> {
     })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Incoming {
+    Imap(Server),
+    /// IMAP e'lon qilinmagan, faqat POP3 hosti ma'lum
+    Pop3Host(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Autoconfig {
+    pub incoming: Incoming,
+    pub smtp: Server,
+    pub username: String,
+}
+
 /// Thunderbird autoconfig XML formatini o'qiydi.
 /// https://wiki.mozilla.org/Thunderbird:Autoconfiguration:ConfigFileFormat
-pub fn parse_autoconfig(xml: &str, email: &str, local: &str, domain: &str) -> Option<(Server, Server, String)> {
+pub fn parse_autoconfig(xml: &str, email: &str, local: &str, domain: &str) -> Option<Autoconfig> {
     let doc = roxmltree::Document::parse(xml).ok()?;
     let child = |n: roxmltree::Node, tag: &str| {
         n.children().find(|c| c.has_tag_name(tag)).and_then(|c| c.text()).map(|t| t.trim().to_string())
@@ -173,9 +220,15 @@ pub fn parse_autoconfig(xml: &str, email: &str, local: &str, domain: &str) -> Op
             .min_by_key(|(_, _, rank)| *rank)
     };
 
-    let (imap, username, _) = pick("incomingServer", "imap")?;
+    let (incoming, username) = match pick("incomingServer", "imap") {
+        Some((server, user, _)) => (Incoming::Imap(server), user),
+        None => {
+            let (server, user, _) = pick("incomingServer", "pop3")?;
+            (Incoming::Pop3Host(server.host), user)
+        }
+    };
     let (smtp, _, _) = pick("outgoingServer", "smtp")?;
-    Some((imap, smtp, username))
+    Some(Autoconfig { incoming, smtp, username })
 }
 
 #[cfg(test)]
@@ -205,10 +258,42 @@ mod tests {
 
     #[test]
     fn parses_autoconfig_preferring_tls() {
-        let (imap, smtp, user) = parse_autoconfig(XML, "ali@example.org", "ali", "example.org").unwrap();
-        assert_eq!(imap, Server::new("mail.example.org", 993, Security::Tls));
-        assert_eq!(smtp, Server::new("smtp.example.org", 587, Security::StartTls));
-        assert_eq!(user, "ali@example.org");
+        let c = parse_autoconfig(XML, "ali@example.org", "ali", "example.org").unwrap();
+        assert_eq!(c.incoming, Incoming::Imap(Server::new("mail.example.org", 993, Security::Tls)));
+        assert_eq!(c.smtp, Server::new("smtp.example.org", 587, Security::StartTls));
+        assert_eq!(c.username, "ali@example.org");
+    }
+
+    /// cPanel autoconfig'i: IMAP yo'q, lekin POP3 hosti va SMTP yo'qolmasligi kerak
+    #[test]
+    fn keeps_pop3_only_autoconfig() {
+        let xml = r#"<clientConfig version="1.1"><emailProvider id="example.org">
+          <incomingServer type="pop3">
+            <hostname>mail.example.org</hostname><port>995</port><socketType>SSL</socketType>
+            <username>%EMAILADDRESS%</username>
+          </incomingServer>
+          <outgoingServer type="smtp">
+            <hostname>mail.example.org</hostname><port>465</port><socketType>SSL</socketType>
+          </outgoingServer>
+        </emailProvider></clientConfig>"#;
+        let c = parse_autoconfig(xml, "ali@example.org", "ali", "example.org").unwrap();
+        assert_eq!(c.incoming, Incoming::Pop3Host("mail.example.org".into()));
+        assert_eq!(c.smtp, Server::new("mail.example.org", 465, Security::Tls));
+        assert_eq!(c.username, "ali@example.org");
+        let hosts: Vec<_> =
+            imap_candidates(Some("mail.example.org".into()), "example.org").into_iter().map(|s| s.host).collect();
+        assert_eq!(hosts[0], "mail.example.org");
+    }
+
+    #[tokio::test]
+    async fn first_open_skips_closed_ports() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let open = Server::new("127.0.0.1", listener.local_addr().unwrap().port(), Security::Tls);
+        let unused = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed = Server::new("127.0.0.1", unused.local_addr().unwrap().port(), Security::Tls);
+        drop(unused);
+        assert_eq!(first_open(&[closed.clone(), open.clone()]).await, Some(open));
+        assert_eq!(first_open(&[closed]).await, None);
     }
 
     #[test]
