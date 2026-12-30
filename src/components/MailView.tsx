@@ -10,6 +10,7 @@ interface Props {
   onBack: () => void;
   onReply: (m: FullMessage) => void;
   onArchive: (m: FullMessage) => void;
+  onRestore: (m: FullMessage) => void;
   onDelete: (m: FullMessage) => void;
   onMarkUnread: (m: FullMessage) => void;
 }
@@ -28,7 +29,10 @@ function HtmlBody({ html }: { html: string }) {
   const onLoad = () => {
     const d = ref.current?.contentDocument;
     if (!d) return;
-    // sandbox'da skript yo'q, shuning uchun havolalarni ota sahifadan ushlaymiz
+    // sandbox yangi oyna ochishni bloklaydi — target="_blank" havolalar ham bosiladigan bo'lsin
+    d.querySelectorAll("a[target], area[target], base[target]").forEach((a) => a.removeAttribute("target"));
+    // Havolalarni ota sahifadan ushlaymiz. WebKitGTK'da bu hodisa kelmaydi —
+    // u yerda src-tauri/src/lib.rs dagi external_links ishlaydi
     d.addEventListener("click", (e) => {
       const a = (e.target as Element | null)?.closest?.("a[href]");
       if (!a) return;
@@ -104,8 +108,14 @@ export default function MailView(p: Props) {
 
       <div className="actions">
         <button className="btn btn--primary" onClick={() => p.onReply(mail)}>Reply</button>
-        {mail.folder !== "archive" && <button className="btn" onClick={() => p.onArchive(mail)}>Archive</button>}
-        <button className="btn" onClick={() => p.onDelete(mail)}>Delete</button>
+        {mail.folder === "trash" ? (
+          <button className="btn" onClick={() => p.onRestore(mail)}>Move to Inbox</button>
+        ) : (
+          mail.folder !== "archive" && <button className="btn" onClick={() => p.onArchive(mail)}>Archive</button>
+        )}
+        <button className="btn" onClick={() => p.onDelete(mail)}>
+          {mail.folder === "trash" ? "Delete forever" : "Delete"}
+        </button>
         <button className="btn btn--ghost" onClick={() => p.onMarkUnread(mail)}>Mark unread</button>
         {mail.html && (
           <button className="btn btn--ghost" onClick={() => setMode(mode === "html" ? "text" : "html")}>

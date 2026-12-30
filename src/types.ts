@@ -56,6 +56,8 @@ export interface Summary {
 
 export interface FullMessage extends Summary {
   cc: Addr[];
+  bcc: Addr[];
+  inReplyTo: string | null;
   text: string;
   html: string | null;
   attachments: { name: string; size: number }[];
@@ -71,10 +73,13 @@ export interface Outgoing {
 
 export interface ComposeInit {
   to: string[];
+  cc?: string[];
   subject: string;
   body: string;
   inReplyTo?: string | null;
   draftUid?: number | null;
+  /** Muharrir ustida ko'rsatiladigan ogohlantirish */
+  notice?: string;
 }
 
 export type View =
@@ -87,7 +92,11 @@ export const FOLDERS: { id: Folder; label: string }[] = [
   { id: "drafts", label: "Drafts" },
   { id: "sent", label: "Sent" },
   { id: "archive", label: "Archive" },
+  { id: "trash", label: "Trash" },
 ];
 
 export const addrLabel = (a: Addr | null | undefined) => (a ? a.name || a.email : "");
-export const addrFull = (a: Addr) => (a.name ? `${a.name} <${a.email}>` : a.email);
+
+// Vergul kabi maxsus belgili ismlar RFC 5322 bo'yicha qo'shtirnoqqa olinadi, aks holda manzil o'qilmaydi
+const quoteName = (n: string) => (/[()<>[\]:;@\\,."]/.test(n) ? `"${n.replace(/(["\\])/g, "\\$1")}"` : n);
+export const addrFull = (a: Addr) => (a.name ? `${quoteName(a.name)} <${a.email}>` : a.email);

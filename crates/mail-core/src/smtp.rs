@@ -174,6 +174,23 @@ mod tests {
         assert!(raw.contains(&format!("Message-ID: <{}>", b.message_id)));
     }
 
+    /// Qoralama saqlanib qayta ochilganda Cc va javob zanjiri yo'qolmasligi kerak
+    #[test]
+    fn draft_roundtrip_keeps_cc_and_thread() {
+        let out = Outgoing {
+            to: vec!["\"Doe, John\" <john@example.org>".into()],
+            cc: vec!["carol@example.org".into()],
+            in_reply_to: Some("abc@example.org".into()),
+            ..Default::default()
+        };
+        let raw = build(&acct(), &out, true).unwrap().raw;
+        let m = crate::message::full(&raw, 1, crate::Folder::Drafts, true, None);
+        assert_eq!(m.summary.to[0].name.as_deref(), Some("Doe, John"));
+        assert_eq!(m.cc[0].email, "carol@example.org");
+        assert_eq!(m.in_reply_to.as_deref(), Some("abc@example.org"));
+        assert!(m.html.is_none() && m.attachments.is_empty() && m.bcc.is_empty());
+    }
+
     #[test]
     fn requires_recipient_unless_draft() {
         let out = Outgoing { subject: "x".into(), ..Default::default() };

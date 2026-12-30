@@ -10,7 +10,9 @@ use mail_core::message::{FullMessage, Summary};
 use mail_core::secrets::Keyring;
 use mail_core::smtp::Outgoing;
 use mail_core::{Account, Folder};
-use tauri::{Manager, State};
+use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
+use tauri::{Manager, State, Url, Wry};
+use tauri_plugin_opener::OpenerExt;
 
 type Res<T> = Result<T, ErrorPayload>;
 
@@ -73,10 +75,37 @@ async fn save_draft(svc: State<'_, Service>, mail: Outgoing, draft_uid: Option<u
     svc.save_draft(mail, draft_uid).await.map_err(err)
 }
 
+/// Ilovaning o'z sahifasi (yoki xat ko'rsatiladigan `about:srcdoc`) ekanini tekshiradi
+fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
+    matches!(url.scheme(), "tauri" | "about")
+        || url.host_str() == Some("tauri.localhost")
+        || dev_url.is_some_and(|dev| dev.origin() == url.origin())
+}
+
+/// Xatdagi havolalar tashqi brauzerda ochiladi, ilova oynasi esa hech qachon begona saytga o'tmaydi.
+/// WebKitGTK sandbox'dagi iframe ichida JS "click" hodisasini bermaydi, shuning uchun shu yerda ushlaymiz.
+fn external_links() -> TauriPlugin<Wry> {
+    PluginBuilder::new("external-links")
+        .on_navigation(|webview, url| {
+            let dev_url = if tauri::is_dev() { webview.config().build.dev_url.as_ref() } else { None };
+            if is_app_url(url, dev_url) {
+                return true;
+            }
+            if matches!(url.scheme(), "http" | "https" | "mailto") {
+                if let Err(e) = webview.opener().open_url(url.as_str(), None::<&str>) {
+                    eprintln!("could not open link: {e}");
+                }
+            }
+            false
+        })
+        .build()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(external_links())
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             let keyring = Keyring::new(app.config().identifier.clone());
@@ -98,4 +127,22 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_app_pages_stay_in_window() {
+        let dev = Url::parse("http://localhost:1420").unwrap();
+        let ok = |u: &str, dev: Option<&Url>| is_app_url(&Url::parse(u).unwrap(), dev);
+        assert!(ok("tauri://localhost/index.html", None));
+        assert!(ok("about:srcdoc", None));
+        assert!(ok("http://localhost:1420/", Some(&dev)));
+        assert!(!ok("http://localhost:1420/", None));
+        assert!(!ok("https://example.com/", Some(&dev)));
+        assert!(!ok("file:///etc/passwd", None));
+        assert!(!ok("mailto:a@example.org", None));
+    }
 }

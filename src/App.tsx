@@ -92,7 +92,23 @@ export default function App() {
     if (m.folder === "drafts") {
       try {
         const d = await api.get("drafts", m.uid);
-        compose({ to: d.to.map(addrFull), subject: d.subject, body: d.text, draftUid: d.uid });
+        // Biz saqlay olmaydigan qismlar bo'lsa, asl qoralamani almashtirmaymiz — nusxasini tahrirlaymiz
+        const lost = [
+          d.attachments.length > 0 && "attachments",
+          d.html && "formatting",
+          d.bcc.length > 0 && "Bcc recipients",
+        ].filter(Boolean);
+        compose({
+          to: d.to.map(addrFull),
+          cc: d.cc.map(addrFull),
+          subject: d.subject,
+          body: d.text,
+          inReplyTo: d.inReplyTo,
+          draftUid: lost.length ? null : d.uid,
+          notice: lost.length
+            ? `This is a copy without the original's ${lost.join(", ")}. The original stays in Drafts.`
+            : undefined,
+        });
       } catch (e) {
         setError(String((e as Error)?.message ?? e));
       }
@@ -191,7 +207,11 @@ export default function App() {
                 })
               }
               onArchive={(m) => act(m, () => api.move(m.folder, m.uid, "archive"))}
-              onDelete={(m) => act(m, () => api.remove(m.folder, m.uid))}
+              onRestore={(m) => act(m, () => api.move(m.folder, m.uid, "inbox"))}
+              onDelete={(m) => {
+                if (m.folder === "trash" && !confirm("Delete this message forever?")) return;
+                act(m, () => api.remove(m.folder, m.uid));
+              }}
               onMarkUnread={(m) => {
                 patchItem(m.folder, m.uid, { seen: false });
                 setView({ kind: "list" });

@@ -11,9 +11,65 @@ interface Props {
 
 const looksLikeEmail = (s: string) => /^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/.test(s.replace(/^.*<(.+)>\s*$/, "$1").trim());
 
+const withInput = (list: string[], input: string) => (input.trim() ? [...list, input.trim()] : list);
+
+interface RecipientsProps {
+  id: string;
+  label: string;
+  list: string[];
+  setList: (l: string[]) => void;
+  input: string;
+  setInput: (s: string) => void;
+  autoFocus?: boolean;
+}
+
+function Recipients({ id, label, list, setList, input, setInput, autoFocus }: RecipientsProps) {
+  const commit = () => {
+    const v = input.trim().replace(/,$/, "");
+    if (v && !list.includes(v)) setList([...list, v]);
+    setInput("");
+  };
+
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if ((e.key === "Enter" || e.key === "," || e.key === "Tab") && input.trim()) {
+      e.preventDefault();
+      commit();
+    } else if (e.key === "Backspace" && !input && list.length) {
+      setList(list.slice(0, -1));
+    }
+  };
+
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}:</label>
+      {list.map((r) => (
+        <span key={r} className={"chip" + (looksLikeEmail(r) ? "" : " chip--bad")} title={looksLikeEmail(r) ? r : "Invalid address"}>
+          {r}
+          <button type="button" className="chip__x" aria-label={`Remove ${r}`} onClick={() => setList(list.filter((x) => x !== r))}>
+            ×
+          </button>
+        </span>
+      ))}
+      <input
+        id={id}
+        className="field__input"
+        value={input}
+        autoFocus={autoFocus}
+        onChange={(e) => setInput(e.target.value)}
+        onKeyDown={onKey}
+        onBlur={commit}
+      />
+    </div>
+  );
+}
+
 export default function Compose({ init, onSent, onClose, onDraftSaved }: Props) {
   const [to, setTo] = useState<string[]>(init.to);
   const [toInput, setToInput] = useState("");
+  // Hozircha Cc faqat uni o'z ichiga olgan qoralamalarda ko'rinadi
+  const [cc, setCc] = useState<string[]>(init.cc ?? []);
+  const [ccInput, setCcInput] = useState("");
+  const hasCc = !!init.cc?.length;
   const [subject, setSubject] = useState(init.subject);
   const [body, setBody] = useState(init.body);
   const [draftUid, setDraftUid] = useState<number | null>(init.draftUid ?? null);
@@ -22,26 +78,13 @@ export default function Compose({ init, onSent, onClose, onDraftSaved }: Props) 
   const [savedNote, setSavedNote] = useState(false);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
 
-  const recipients = toInput.trim() ? [...to, toInput.trim()] : to;
+  const allTo = withInput(to, toInput);
+  const allCc = withInput(cc, ccInput);
+  const recipients = [...allTo, ...allCc];
   const invalid = recipients.filter((r) => !looksLikeEmail(r));
   const canSend = recipients.length > 0 && invalid.length === 0 && !status;
 
-  const mail = (): Outgoing => ({ to: recipients, subject, body, inReplyTo: init.inReplyTo ?? null });
-
-  const commitRecipient = () => {
-    const v = toInput.trim().replace(/,$/, "");
-    if (v && !to.includes(v)) setTo([...to, v]);
-    setToInput("");
-  };
-
-  const onToKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if ((e.key === "Enter" || e.key === "," || e.key === "Tab") && toInput.trim()) {
-      e.preventDefault();
-      commitRecipient();
-    } else if (e.key === "Backspace" && !toInput && to.length) {
-      setTo(to.slice(0, -1));
-    }
-  };
+  const mail = (): Outgoing => ({ to: allTo, cc: allCc, subject, body, inReplyTo: init.inReplyTo ?? null });
 
   const send = async () => {
     if (!canSend) return;
@@ -87,26 +130,10 @@ export default function Compose({ init, onSent, onClose, onDraftSaved }: Props) 
         }
       }}
     >
-      <div className="field">
-        <label htmlFor="to">To:</label>
-        {to.map((r) => (
-          <span key={r} className={"chip" + (looksLikeEmail(r) ? "" : " chip--bad")} title={looksLikeEmail(r) ? r : "Invalid address"}>
-            {r}
-            <button type="button" className="chip__x" aria-label={`Remove ${r}`} onClick={() => setTo(to.filter((x) => x !== r))}>
-              ×
-            </button>
-          </span>
-        ))}
-        <input
-          id="to"
-          className="field__input"
-          value={toInput}
-          autoFocus={!init.to.length}
-          onChange={(e) => setToInput(e.target.value)}
-          onKeyDown={onToKey}
-          onBlur={commitRecipient}
-        />
-      </div>
+      {init.notice && <p className="note note--warn">{init.notice}</p>}
+
+      <Recipients id="to" label="To" list={to} setList={setTo} input={toInput} setInput={setToInput} autoFocus={!init.to.length} />
+      {hasCc && <Recipients id="cc" label="Cc" list={cc} setList={setCc} input={ccInput} setInput={setCcInput} />}
 
       <div className="field">
         <label htmlFor="subject">Subject:</label>

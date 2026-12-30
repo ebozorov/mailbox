@@ -2,7 +2,7 @@
 import type { Backend } from "./api";
 import type { Account, Folder, FullMessage, Outgoing } from "./types";
 
-const KEY = "mail-client:demo";
+const KEY = "mail-client:demo:2";
 const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
 const me = { name: "Demo User", email: "demo@example.com" };
 
@@ -17,7 +17,7 @@ const account: Account = {
 
 function msg(uid: number, folder: Folder, from: { name: string; email: string }, subject: string, text: string, h: number, seen: boolean, html: string | null = null): FullMessage {
   return {
-    uid, folder, from, to: [me], cc: [], subject, text, html, date: ago(h), seen,
+    uid, folder, from, to: [me], cc: [], bcc: [], inReplyTo: null, subject, text, html, date: ago(h), seen,
     messageId: `demo-${uid}@example.com`, attachments: [],
   };
 }
@@ -54,10 +54,10 @@ const find = (folder: Folder, uid: number) => {
 };
 const toAddr = (s: string) => {
   const m = s.match(/^\s*(.*?)\s*<(.+)>\s*$/);
-  return m ? { name: m[1] || null, email: m[2] } : { name: null, email: s.trim() };
+  return m ? { name: m[1].replace(/^"(.*)"$/, "$1") || null, email: m[2] } : { name: null, email: s.trim() };
 };
 const fromOutgoing = (out: Outgoing, folder: Folder): FullMessage => ({
-  uid: state.nextUid++, folder, from: me, to: out.to.map(toAddr), cc: [], subject: out.subject,
+  uid: state.nextUid++, folder, from: me, to: out.to.map(toAddr), cc: (out.cc ?? []).map(toAddr), bcc: [], inReplyTo: out.inReplyTo ?? null, subject: out.subject,
   text: out.body, html: null, date: new Date().toISOString(), seen: true,
   messageId: null, attachments: [],
 });
@@ -101,7 +101,7 @@ export const demoBackend: Backend = {
   },
   async send(out, draftUid) {
     await wait(500);
-    if (!out.to.length) throw new Error("No recipients");
+    if (!out.to.length && !out.cc?.length) throw new Error("No recipients");
     if (draftUid != null) state.mails = state.mails.filter((x) => !(x.folder === "drafts" && x.uid === draftUid));
     state.mails.push(fromOutgoing(out, "sent")); save();
   },

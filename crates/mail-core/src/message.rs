@@ -39,6 +39,9 @@ pub struct FullMessage {
     #[serde(flatten)]
     pub summary: Summary,
     pub cc: Vec<Addr>,
+    pub bcc: Vec<Addr>,
+    /// Qoralama qayta ochilganda javob zanjiri uzilmasligi uchun
+    pub in_reply_to: Option<String>,
     /// Oddiy matn (HTML'dan ham yasaladi)
     pub text: String,
     /// Xatda haqiqiy HTML qism bo'lsa
@@ -93,6 +96,8 @@ pub fn full(raw: &[u8], uid: u32, folder: Folder, seen: bool, fallback_date: Opt
         return FullMessage {
             summary: summary_part,
             cc: vec![],
+            bcc: vec![],
+            in_reply_to: None,
             text: String::from_utf8_lossy(raw).replace("\r\n", "\n"),
             html: None,
             attachments: vec![],
@@ -102,6 +107,8 @@ pub fn full(raw: &[u8], uid: u32, folder: Folder, seen: bool, fallback_date: Opt
     let has_html = m.parts.iter().any(|p| matches!(p.body, PartType::Html(_)));
     FullMessage {
         cc: addrs(m.cc()),
+        bcc: addrs(m.bcc()),
+        in_reply_to: m.in_reply_to().as_text().map(str::to_string),
         text: m.body_text(0).map(|t| t.replace("\r\n", "\n")).unwrap_or_default(),
         html: if has_html { m.body_html(0).map(|h| h.into_owned()) } else { None },
         attachments: m
